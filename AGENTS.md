@@ -436,7 +436,12 @@ or JavaScript rendering. The persistent FOLD controller and SSH scene relay
 remain shared with the cell presentation. Build through `nix develop -c cargo
 build --release --features terminal-graphics`; the local `starfold-graphical`
 wrapper invokes this checkout with the `graphical` subcommand. Leave the
-ordinary `starfold` link intact. Bundled font licensing ships in
+ordinary `starfold` link intact. Default builds include `gpu-renderer`: CORE
+tries a hardware adapter for interface drawing and falls back to CPU
+(`STAR_GRAPHICS_RENDERER=cpu` forces CPU). On the Linux workstation, build
+`nix build .#graphics-runtime -o target/graphics-runtime`; the local wrappers
+put its Vulkan/GL loaders on `LD_LIBRARY_PATH` and its Mesa ICDs in
+`VK_DRIVER_FILES`, as STAR/AMP's `run-local.sh` does. Bundled font licensing ships in
 `LICENSES/OFL-Liberation.txt`. Renderer tests belong in CORE; FOLD tests cover
 application behavior and the relay. Physical macOS Kitty interaction remains
 a separate gate from headless CI.

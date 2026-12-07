@@ -11,9 +11,12 @@ keywords = ["file-manager", "tui", "files", "terminal"]
 categories = ["command-line-utilities", "filesystem"]
 
 [features]
-default = ["terminal-graphics"]
+default = ["terminal-graphics", "gpu-renderer"]
 media = ["starcore/media"]
 terminal-graphics = ["media", "starcore/terminal-graphics"]
+# Hardware scene rasterization for the graphical interface. CORE tries the GPU
+# and falls back to its CPU renderer; STAR_GRAPHICS_RENDERER=cpu disables it.
+gpu-renderer = ["terminal-graphics", "starcore/gpu-renderer"]
 
 [workspace]
 members = ["extensions/protocol", "extensions/pdf", "extensions/comic", "extensions/video", "extensions/nvim", "extensions/archive", "extensions/archive-protocol"]

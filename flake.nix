@@ -109,6 +109,15 @@
           ln -s ${pkgs.pipewire}/lib/alsa-lib/*.so $out/
           ln -s ${pkgs.alsa-plugins}/lib/alsa-lib/*.so $out/
         '' else "";
+        # wgpu loads Vulkan/OpenGL at runtime for the GPU interface renderer.
+        gpuLibs = pkgsFor: pkgsFor.lib.optionals pkgsFor.stdenv.hostPlatform.isLinux [
+          pkgsFor.vulkan-loader pkgsFor.libGL
+        ];
+        graphicsRuntime = pkgsFor: pkgsFor.buildEnv {
+          name = "starfold-graphics-runtime";
+          paths = gpuLibs pkgsFor ++ [ pkgsFor.mesa ];
+          pathsToLink = [ "/lib" "/share/vulkan/icd.d" ];
+        };
 
 
         # RAR uses bundled UnRAR C++ compiled by unrar_sys. BZip2's
@@ -190,7 +199,7 @@
             wrapProgram $out/bin/starfold \
               --prefix PATH : ${staramp-native.packages.${system}.default}/bin \
               --set ALSA_PLUGIN_DIR "${alsaPluginDir}" \
-              ${pkgs.lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''--set-default LIBVA_DRIVERS_PATH "${pkgs.mesa}/lib/dri"''}
+              ${pkgs.lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''--set-default LIBVA_DRIVERS_PATH "${pkgs.mesa}/lib/dri" --prefix LD_LIBRARY_PATH : ${pkgs.lib.makeLibraryPath (gpuLibs pkgs)}''}
           '';
         };
         packages.graphical = pkgs.symlinkJoin {
@@ -221,6 +230,7 @@
         formatter = pkgs.nixpkgs-fmt;
 
         # These displays/emulators are Linux-only; preserve Darwin evaluation.
+        packages.${if pkgs.stdenv.hostPlatform.isLinux then "graphics-runtime" else null} = graphicsRuntime pkgs;
         packages.${if pkgs.stdenv.hostPlatform.isLinux then "terminal-lab" else null} = terminalLab.package;
         packages.${if pkgs.stdenv.hostPlatform.isLinux then "terminal-lab-manifest" else null} = terminalLab.manifest;
         devShells.${if pkgs.stdenv.hostPlatform.isLinux then "terminal-lab" else null} = terminalLab.shell;
@@ -241,6 +251,7 @@
           STARFOLD_ARCHIVE_UNAR = "${pkgs.unar}/bin/unar";
           ALSA_PLUGIN_DIR = alsaPluginDir;
           LIBVA_DRIVERS_PATH = pkgs.lib.optionalString pkgs.stdenv.hostPlatform.isLinux "${pkgs.mesa}/lib/dri";
+          LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath (gpuLibs pkgs);
           LIBCLANG_PATH = "${pkgs.llvmPackages.libclang.lib}/lib";
           BINDGEN_EXTRA_CLANG_ARGS = "-I${pkgs.ffmpeg.dev}/include";
           buildInputs = [ pkgs.ffmpeg ] ++ pkgs.lib.optional pkgs.stdenv.hostPlatform.isLinux pkgs.alsa-lib;
