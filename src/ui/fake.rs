@@ -57,7 +57,13 @@ pub struct Fake {
 /// before anything else runs. `home` is the fixture's own root, not some
 /// directory under it, so a frame drawn from it shows `~` for the top crumb
 /// the same way a real session does.
-pub fn handle(cfg: FoldConfig) -> (Handle, Fake) {
+pub fn handle(mut cfg: FoldConfig) -> (Handle, Fake) {
+    // An empty command means the desktop opener (`xdg-open`/`open`), and a
+    // simulated double-click would launch real windows on the developer's
+    // desktop. Tests that check opening configure their own command.
+    if cfg.open.command.is_empty() {
+        cfg.open.command = vec!["true".into()];
+    }
     let fixture = testing::Fixture::tree();
     let home = fixture.home().to_path_buf();
 
