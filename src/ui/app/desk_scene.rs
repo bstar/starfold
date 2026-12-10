@@ -288,7 +288,14 @@ pub(super) fn pane(
                 }
             }
             let text = text.trim_end_matches(' ');
-            if text.is_empty() || text.trim_start().starts_with(['│', '├', '└', '─']) {
+            // Tree rules and a cell scrollbar's blocks are drawn as shapes.
+            if text.is_empty()
+                || text.trim_start().starts_with(['│', '├', '└', '─'])
+                || text
+                    .trim_start()
+                    .chars()
+                    .all(|c| matches!(c, '\u{2580}'..='\u{259f}' | '┃' | '║'))
+            {
                 continue;
             }
             let lead = text.len() - text.trim_start_matches(' ').len();
@@ -473,6 +480,17 @@ pub(in crate::ui::app) fn scroller(
     } else {
         Rect::new(track.x.saturating_sub(1), track.y, 2, track.height)
     };
+    // A pane's own track stops short of its well at both ends: a row for the
+    // summary above, a row of padding below. Its trough runs the whole well.
+    let pane = placements
+        .iter()
+        .filter(|p| !own && p.overlay.is_none() && p.source.height >= 6)
+        .map(|p| Rect::new(p.source.x, p.source.y, p.source.width, p.source.height))
+        .find(|r| r.contains((track.x, track.y).into()) && track.bottom() <= r.bottom());
+    let wide = match pane {
+        Some(r) => Rect::new(wide.x, r.y + 2, wide.width, r.height - 2),
+        None => wide,
+    };
     let bounds = pixel_bounds(wide, cell, placements);
     let (width, height) = (bounds.width.max(1), bounds.height.max(1));
     let mut s = Surface::new(width, height, "transparent".into()).with_physical_text();
@@ -481,16 +499,29 @@ pub(in crate::ui::app) fn scroller(
     // The well's bevel runs down the scroller's outer side.
     let x = if left { edge } else { 0 };
     let w = width - edge;
-    d.trough(&mut s, R::new(x, 0, w, height));
+    // The well starts two pixels above its first row and ends four short of
+    // the pane, as `pane` draws it.
+    let (top, bottom) = match pane {
+        Some(r) => {
+            let first = pixel_bounds(Rect::new(wide.x, r.y + 3, 1, 1), cell, placements);
+            let top = (first.y.saturating_sub(bounds.y) + d.edge()).saturating_sub(2);
+            (
+                top.min(height - 1),
+                height.saturating_sub(4 + d.edge()).max(top + 1),
+            )
+        }
+        None => (0, height),
+    };
+    d.trough(&mut s, R::new(x, top, w, bottom - top));
     let line = if left { x + w - 1 } else { x };
-    s.fill(R::new(line, 0, 1, height), &rack::hex(d.shadow), 0);
+    s.fill(R::new(line, top, 1, bottom - top), &rack::hex(d.shadow), 0);
     let knob = pixel_bounds(
         Rect::new(wide.x, track.y + thumb.start, wide.width, thumb.len.max(1)),
         cell,
         placements,
     );
-    let y = knob.y.saturating_sub(bounds.y).min(height - 1);
-    let h = knob.height.min(height - y);
+    let y = knob.y.saturating_sub(bounds.y).clamp(top, bottom - 1);
+    let h = knob.height.min(bottom - y);
     let (kx, kw) = if left { (x, w - 1) } else { (x + 1, w - 1) };
     let pad = u16::from(d.scroller_left());
     d.knob(
