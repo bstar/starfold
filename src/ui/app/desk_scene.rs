@@ -15,7 +15,7 @@ const PAD: u16 = 10;
 /// list under it.
 const SPACE: u16 = 6;
 /// A push button's height wherever the rows leave room for it.
-const BUTTON: u16 = 24;
+const BUTTON: u16 = 22;
 
 /// A file list's row height in a preview tree, which has no cells to follow.
 const TREE_ROW: u16 = 20;
@@ -24,7 +24,7 @@ const TREE_STEP: u16 = 16;
 
 impl Canvas<'_> {
     /// The cells a pixel box covers on `rows` rows starting at `row`.
-    fn cells(&self, px: R, row: u16, rows: u16) -> Rect {
+    pub(super) fn cells(&self, px: R, row: u16, rows: u16) -> Rect {
         let width = u32::from(self.surface.width.max(1));
         let columns = u32::from(self.rect.width);
         let start = (u32::from(px.x) * columns / width) as u16;
@@ -120,7 +120,7 @@ fn menu_bar(
                 rows,
             );
             c.hits.push((cells, hit));
-            x += drawn + 16;
+            x += drawn + 20;
         }
     }
     if right {
@@ -682,7 +682,7 @@ impl App {
                         &mut c.surface,
                         R::new(x, inner.y, w, inner.height),
                         label.as_str(),
-                        d.ink,
+                        if current { d.ink } else { d.dim },
                         FONT,
                         current,
                     );
@@ -833,6 +833,7 @@ impl App {
                 let (ink, meta) = if selected {
                     c.surface
                         .fill(R::new(x0, y, available, h), &rack::hex(d.select), 0);
+                    d.focus(&mut c.surface, R::new(x0, y, available, h));
                     (d.select_ink, d.select_ink)
                 } else {
                     if marked {
@@ -940,11 +941,26 @@ impl App {
         // The surface already ends a gutter short of the panes, which keep a
         // cell of their own clear: the column runs to its edge.
         let edge = width;
-        let (first, _) = c.band(rect.y + 2);
+        let lead = self
+            .tab_hits
+            .iter()
+            .filter(|(_, hit)| matches!(hit, Hit::Tab(_)))
+            .map(|(r, _)| r.y)
+            .min()
+            .unwrap_or(rect.y + 3);
+        let (first, _) = c.band(lead);
         if first > menu + 10 {
+            // The heading stands over the names it heads, clear of both the
+            // menu's groove and the list.
+            let text = x + d.edge() + PAD - 2;
             desk::label(
                 &mut c.surface,
-                R::new(x + 1, menu, edge.saturating_sub(x + 1), first - menu - 2),
+                R::new(
+                    text,
+                    menu + 4,
+                    edge.saturating_sub(text),
+                    first.saturating_sub(menu + 4 + d.edge() + 2),
+                ),
                 "Workspaces",
                 d.ink,
                 FONT,
@@ -960,12 +976,8 @@ impl App {
                 let r = c.pixels(*r);
                 (r.y + r.height).saturating_sub(22.min(r.height) + 3 + 6)
             });
-        let well = R::new(
-            x,
-            first.saturating_sub(2),
-            edge.saturating_sub(x),
-            foot.saturating_sub(first.saturating_sub(2)),
-        );
+        let top = first.saturating_sub(d.edge());
+        let well = R::new(x, top, edge.saturating_sub(x), foot.saturating_sub(top));
         d.sink(&mut c.surface, well, d.list);
         let inner = desk::inset(well, d.edge());
         let items = self.tab_items();
@@ -984,11 +996,9 @@ impl App {
                     }
                     let selected = *id == active;
                     let (ink, dim) = if selected {
-                        c.surface.fill(
-                            R::new(inner.x, r.y, inner.width, r.height),
-                            &rack::hex(d.select),
-                            0,
-                        );
+                        let row = R::new(inner.x, r.y, inner.width, r.height);
+                        c.surface.fill(row, &rack::hex(d.select), 0);
+                        d.focus(&mut c.surface, row);
                         (d.select_ink, d.select_ink)
                     } else {
                         (d.ink, d.dim)
@@ -1000,7 +1010,14 @@ impl App {
                         inner.width.saturating_sub(PAD * 2 - 4),
                         half,
                     );
-                    desk::label(&mut c.surface, text, item.label.as_str(), ink, FONT, true);
+                    desk::label(
+                        &mut c.surface,
+                        text,
+                        item.label.as_str(),
+                        ink,
+                        FONT,
+                        selected,
+                    );
                     desk::label(
                         &mut c.surface,
                         R::new(text.x, r.y + half, text.width, half.saturating_sub(2)),

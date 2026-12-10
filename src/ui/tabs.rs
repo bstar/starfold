@@ -392,9 +392,12 @@ pub fn sidebar(
     active: TabId,
     offset: &mut usize,
     _buf: &mut Buffer,
-    _theme: &Theme,
+    theme: &Theme,
 ) -> Vec<(Rect, Hit)> {
-    let capacity = usize::from(area.height.saturating_sub(6) / 2).max(1);
+    // A period desktop keeps a menu bar and a heading above the list, and
+    // gives them a third row so neither is squeezed.
+    let lead = if theme.desktop_chrome() { 3 } else { 2 };
+    let capacity = usize::from(area.height.saturating_sub(4 + lead) / 2).max(1);
     let active_index = items.iter().position(|i| i.id == active).unwrap_or(0);
     *offset = (*offset).min(active_index);
     if active_index >= *offset + capacity {
@@ -403,7 +406,7 @@ pub fn sidebar(
     let mut hits = vec![];
     for (row, item) in items.iter().skip(*offset).take(capacity).enumerate() {
         hits.push((
-            Rect::new(area.x, area.y + 2 + row as u16 * 2, area.width, 2),
+            Rect::new(area.x, area.y + lead + row as u16 * 2, area.width, 2),
             Hit::Tab(item.id),
         ));
     }

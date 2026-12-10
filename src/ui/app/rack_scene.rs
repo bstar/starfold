@@ -47,6 +47,9 @@ struct Canvas<'a> {
     hits: Vec<(Rect, RackHit)>,
     /// Set when the theme draws a period desktop instead of the rack.
     desk: Option<crate::ui::desk::Desk>,
+    /// The row of the last desktop button and where the next one on it may
+    /// start.
+    flow: Option<(u16, u16)>,
 }
 impl<'a> Canvas<'a> {
     fn new(
@@ -73,6 +76,7 @@ impl<'a> Canvas<'a> {
         };
         Self {
             desk,
+            flow: None,
             rect,
             cell,
             colors,
@@ -215,8 +219,26 @@ impl<'a> Canvas<'a> {
         px.width = px.width.saturating_sub(4);
         px.height = px.height.saturating_sub(4);
         if let Some(d) = self.desk {
-            d.button(&mut self.surface, px, label, pressed);
-            self.hits.push((r, hit));
+            // A desktop button is as big as its label needs, not as its
+            // cells are: it stands at the start of its slot, closes up to
+            // the button before it, and takes its clicks where it is drawn.
+            let tall = 22.min(px.height);
+            let wide = (crate::ui::desk::width(label, crate::ui::desk::FONT, false) + 28)
+                .max(64)
+                .min(px.width);
+            let x = if r.right() + 3 >= self.rect.right() {
+                px.x + px.width - wide
+            } else {
+                match self.flow {
+                    Some((row, next)) if row == r.y && next <= px.x => next,
+                    _ => px.x,
+                }
+            };
+            self.flow = Some((r.y, x + wide + 6));
+            let face = R::new(x, px.y + (px.height - tall) / 2, wide, tall);
+            d.button(&mut self.surface, face, label, pressed);
+            let cells = self.cells(face, r.y, r.height);
+            self.hits.push((cells, hit));
             return;
         }
         self.colors

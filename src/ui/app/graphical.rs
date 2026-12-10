@@ -4645,7 +4645,7 @@ impl App {
                 }
                 if let Some(d) = desk {
                     surface = surface.with_bundled_ui_text();
-                    d.dress_transport(&mut surface, &hex(d.title));
+                    d.dress_transport(&mut surface);
                 }
                 scene.components.push(Component::Surface {
                     rect: controls_rect.into(),

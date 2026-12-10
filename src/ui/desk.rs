@@ -23,7 +23,7 @@ pub const FONT: u16 = 13;
 pub const SMALL: u16 = 12;
 /// The menu bar's height. The sidebar and the file pane both draw a piece of
 /// it, so its groove has to land on the same pixel row in each.
-pub const MENU: u16 = 22;
+pub const MENU: u16 = 24;
 /// The workspace column's width, and the strip of window face between it and
 /// the panes. The column's surface covers both, so the menu bar's groove runs
 /// unbroken into the file pane.
@@ -285,78 +285,103 @@ impl Desk {
         }
     }
 
-    /// A manila folder, sixteen by fourteen, built from pixel rows so it
-    /// stays crisp: a tab, a lit top and left edge, a shaded foot.
+    /// The design's folder, sixteen by fourteen: a flat tabbed outline. It
+    /// is built from pixel rows, so its lines stay one crisp pixel wide.
     pub fn folder(&self, s: &mut Surface, x: u16, y: u16) {
         if x + 16 > s.width || y + 14 > s.height {
             return;
         }
-        let line = hex(self.dark.mix(Rgb::new(0, 0, 0), 0.5));
-        let lit = hex(self.folder.mix(Rgb::new(255, 255, 255), 0.55));
-        let shade = hex(self.folder.mix(Rgb::new(0, 0, 0), 0.28));
+        let line = hex(Rgb::new(0, 0, 0));
         let face = hex(self.folder);
-        s.fill(R::new(x + 1, y, 7, 3), &line, 0);
-        s.fill(R::new(x, y + 2, 16, 12), &line, 0);
-        s.fill(R::new(x + 1, y + 3, 14, 10), &face, 0);
-        s.fill(R::new(x + 2, y + 1, 5, 2), &lit, 0);
-        s.fill(R::new(x + 1, y + 3, 14, 1), &lit, 0);
-        s.fill(R::new(x + 1, y + 4, 1, 9), &lit, 0);
-        s.fill(R::new(x + 2, y + 12, 13, 1), &shade, 0);
-        s.fill(R::new(x + 14, y + 4, 1, 8), &shade, 0);
+        s.fill(R::new(x, y + 2, 6, 1), &line, 0);
+        s.fill(R::new(x, y + 3, 7, 1), &line, 0);
+        s.fill(R::new(x, y + 4, 16, 10), &line, 0);
+        s.fill(R::new(x + 1, y + 3, 5, 1), &face, 0);
+        s.fill(R::new(x + 1, y + 4, 6, 1), &face, 0);
+        s.fill(R::new(x + 1, y + 5, 14, 8), &face, 0);
     }
 
-    /// A sheet of paper with a turned corner and a few lines of text,
-    /// twelve by fourteen and centred in the folder's sixteen.
+    /// The design's document: a white sheet with a turned corner.
     pub fn document(&self, s: &mut Surface, x: u16, y: u16) {
         if x + 16 > s.width || y + 14 > s.height {
             return;
         }
-        let line = hex(self.dark.mix(Rgb::new(0, 0, 0), 0.5));
+        let line = hex(Rgb::new(0, 0, 0));
         let paper = hex(Rgb::new(255, 255, 255));
-        let fold = hex(self.face);
-        let text = hex(self.shadow.mix(Rgb::new(255, 255, 255), 0.25));
-        s.fill(R::new(x + 2, y, 9, 14), &line, 0);
-        s.fill(R::new(x + 11, y + 3, 3, 11), &line, 0);
-        s.fill(R::new(x + 3, y + 1, 7, 12), &paper, 0);
-        s.fill(R::new(x + 10, y + 4, 3, 9), &paper, 0);
-        s.fill(R::new(x + 11, y + 1, 1, 1), &line, 0);
-        s.fill(R::new(x + 12, y + 2, 1, 1), &line, 0);
-        s.fill(R::new(x + 11, y + 2, 1, 1), &fold, 0);
-        s.fill(R::new(x + 5, y + 5, 4, 1), &text, 0);
-        s.fill(R::new(x + 5, y + 7, 6, 1), &text, 0);
-        s.fill(R::new(x + 5, y + 9, 6, 1), &text, 0);
+        s.fill(R::new(x + 3, y, 7, 14), &line, 0);
+        s.fill(R::new(x + 10, y + 3, 3, 11), &line, 0);
+        s.fill(R::new(x + 4, y + 1, 5, 12), &paper, 0);
+        s.fill(R::new(x + 9, y + 4, 3, 9), &paper, 0);
+        s.fill(R::new(x + 10, y + 1, 1, 1), &line, 0);
+        s.fill(R::new(x + 11, y + 2, 1, 1), &line, 0);
+        s.fill(R::new(x + 10, y + 2, 1, 1), &paper, 0);
     }
 
-    /// CORE's media transport draws rounded, flat buttons labelled in the
-    /// terminal's face. Square them, give each the desktop's bevel -- raised,
-    /// or sunken when it is lit in `active` -- and set the labels in the
-    /// desktop's own face. The surface must carry the bundled UI text.
-    pub fn dress_transport(&self, s: &mut Surface, active: &str) {
+    /// Warp's cursor emphasis: a dotted line just inside the selected row.
+    /// NeXTSTEP's white selection carries none.
+    pub fn focus(&self, s: &mut Surface, r: R) {
+        if self.next() || r.width < 12 || r.height < 8 {
+            return;
+        }
+        let i = inset(r, 2);
+        let color = hex(self.select_ink);
+        // A dot is a node; very wide rows space them out to stay cheap.
+        let step = if i.width > 1400 { 4 } else { 2 };
+        for x in (i.x..i.x + i.width).step_by(step) {
+            s.fill(R::new(x, i.y, 1, 1), &color, 0);
+            s.fill(R::new(x, i.y + i.height - 1, 1, 1), &color, 0);
+        }
+        for y in (i.y..i.y + i.height).step_by(2) {
+            s.fill(R::new(i.x, y, 1, 1), &color, 0);
+            s.fill(R::new(i.x + i.width - 1, y, 1, 1), &color, 0);
+        }
+    }
+
+    /// CORE's media transport draws rounded, flat buttons with glyphs that
+    /// fill them, labelled in the terminal's face. Make them the desktop's
+    /// own push buttons: square, bevelled, a small dark glyph on the window
+    /// face, the labels in the desktop's type. The surface must carry the
+    /// bundled UI text.
+    pub fn dress_transport(&self, s: &mut Surface) {
         let mut faces = Vec::new();
         for node in &mut s.nodes {
-            if let Primitive::Text { mono, .. } = node {
-                *mono = false;
-            }
-            if let Primitive::Fill {
-                rect,
-                color,
-                radius,
-            } = node
-            {
-                if *radius > 2 && rect.height >= 12 && rect.width >= 12 {
+            match node {
+                Primitive::Text { mono, .. } => *mono = false,
+                Primitive::Fill {
+                    rect,
+                    color,
+                    radius,
+                } if *radius > 2 && rect.height >= 12 && rect.width >= 12 => {
                     *radius = 0;
-                    faces.push((*rect, color.eq_ignore_ascii_case(active)));
+                    *color = hex(self.face);
+                    faces.push(*rect);
                 }
+                _ => {}
             }
         }
-        for (r, sunken) in faces {
-            let (top, bottom) = if sunken {
-                (self.dark, self.light)
-            } else {
-                (self.light, self.dark)
+        for node in &mut s.nodes {
+            let Primitive::Icon { rect, color, .. } = node else {
+                continue;
             };
-            self.frame(s, r, top, bottom);
-            if !sunken {
+            let Some(face) = faces
+                .iter()
+                .find(|f| rect.x >= f.x && rect.x + rect.width <= f.x + f.width && f.width <= 64)
+            else {
+                continue;
+            };
+            // A glyph a little over half the button, as a tape deck's are.
+            let side = (face.height * 5 / 9).clamp(8, 16).min(rect.width);
+            *rect = R::new(
+                face.x + (face.width - side) / 2,
+                face.y + (face.height - side) / 2,
+                side,
+                side,
+            );
+            *color = hex(self.ink);
+        }
+        for r in faces {
+            if self.next() {
+                self.frame(s, r, self.light, self.dark);
                 let i = inset(r, 1);
                 s.fill(
                     R::new(i.x, i.y + i.height - 1, i.width, 1),
@@ -368,6 +393,19 @@ impl Desk {
                     &hex(self.shadow),
                     0,
                 );
+            } else {
+                let body = R::new(r.x, r.y, r.width - 1, r.height - 1);
+                s.fill(
+                    R::new(r.x + 1, r.y + r.height - 1, r.width - 1, 1),
+                    &hex(self.dark),
+                    0,
+                );
+                s.fill(
+                    R::new(r.x + r.width - 1, r.y + 1, 1, r.height - 1),
+                    &hex(self.dark),
+                    0,
+                );
+                self.frame(s, body, self.light, self.shadow);
             }
         }
     }
