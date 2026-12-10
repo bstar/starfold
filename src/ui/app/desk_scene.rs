@@ -217,9 +217,15 @@ pub(super) fn pane(
     for (word, slot) in slots.into_iter().rev() {
         let px = c.pixels(slot);
         if word == panels::Word::Close {
-            let x = (px.x + px.width.saturating_sub(tall) / 2)
-                .min((strip.x + strip.width).saturating_sub(tall + 4));
-            d.close(&mut c.surface, R::new(x, top, tall, tall));
+            // Flush right, where a window's own close box sits, rather than
+            // centred in the cell word's slot; the pixel hit follows it.
+            let x = (strip.x + strip.width).saturating_sub(tall + 4);
+            let close = R::new(x, top, tall, tall);
+            d.close(&mut c.surface, close);
+            c.surface.hits.push(starcore::native_surface::HitRegion {
+                rect: close,
+                action: "close".into(),
+            });
             limit = x;
         } else {
             let label = word.word();
