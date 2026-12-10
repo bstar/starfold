@@ -1,0 +1,1151 @@
+//! Scenes for the period desktops: OS/2 Warp 4 and NeXTSTEP.
+//!
+//! The rack's scenes lay their controls out in terminal cells. These lay them
+//! out in pixels -- a menu bar, a toolbar, a column list, a status bar -- and
+//! only come back to cells for the rows the controller scrolls and clicks:
+//! list rows stay on the cell rows `panels::stack::split` gives, and every
+//! control's pixel box is turned into the cells that cover it for its hit.
+use super::*;
+use crate::ui::desk::{self, Desk, FONT, GUTTER, MENU, SMALL};
+
+/// A file list's row height in a preview tree, which has no cells to follow.
+const TREE_ROW: u16 = 20;
+/// One level of a tree's indentation.
+const TREE_STEP: u16 = 16;
+
+impl Canvas<'_> {
+    /// The cells a pixel box covers on `rows` rows starting at `row`.
+    fn cells(&self, px: R, row: u16, rows: u16) -> Rect {
+        let width = u32::from(self.surface.width.max(1));
+        let columns = u32::from(self.rect.width);
+        let start = (u32::from(px.x) * columns / width) as u16;
+        let end = ((u32::from(px.x) + u32::from(px.width)) * columns).div_ceil(width) as u16;
+        let end = end.min(self.rect.width);
+        Rect::new(
+            self.rect.x + start.min(end),
+            row,
+            end.saturating_sub(start),
+            rows,
+        )
+    }
+
+    /// The pixel rows of one cell row, across the whole surface.
+    fn band(&self, row: u16) -> (u16, u16) {
+        let px = self.pixels(Rect::new(self.rect.x, row, self.rect.width, 1));
+        (px.y, px.height)
+    }
+
+    /// The pixel columns a pane's contents keep to: one cell in from each
+    /// side, so a scroller's cells end exactly on the well's edge.
+    fn sides(&self) -> (u16, u16) {
+        let r = self.rect;
+        if r.width < 4 {
+            return (0, self.surface.width);
+        }
+        let left = self.pixels(Rect::new(r.x + 1, r.y, 1, 1)).x;
+        let right = self.pixels(Rect::new(r.right() - 1, r.y, 1, 1)).x;
+        (left, right.max(left))
+    }
+
+    fn push_button(&mut self, d: &Desk, px: R, text: &str, hit: RackHit, pressed: bool, row: u16) {
+        d.button(&mut self.surface, px, text, pressed);
+        let cells = self.cells(px, row, 1);
+        self.hits.push((cells, hit));
+    }
+
+    /// The title strip of a pane that has a header row.
+    pub(super) fn strip_rect(&self) -> R {
+        let (left, right) = self.sides();
+        let (y, height) = self.band(self.rect.y + 1);
+        R::new(left, y.saturating_sub(1), right - left, height + 2)
+    }
+}
+
+/// The menu bar's height in a pane whose first content row is row three.
+fn menu_height(placements: &[Placement], pane: Rect, cell: (u16, u16)) -> u16 {
+    let rows = pixel_bounds(Rect::new(pane.x, pane.y, pane.width, 3), cell, placements);
+    MENU.min(rows.height).max(8)
+}
+
+type Placement = starcore::terminal_graphics::placement::Placement;
+
+/// One piece of the menu bar. The bar runs across the sidebar and every file
+/// pane; `left` and `right` say which of its words this piece carries.
+fn menu_bar(
+    c: &mut Canvas<'_>,
+    d: &Desk,
+    menu: u16,
+    hotkeys: bool,
+    rows: u16,
+    left: bool,
+    right: bool,
+) {
+    let width = c.surface.width;
+    let text = menu.saturating_sub(2);
+    if left {
+        let mut x = 8u16;
+        for (label, hit) in [
+            ("Places", RackHit::Word(panels::Word::Places)),
+            ("Filter", RackHit::Word(panels::Word::Filter)),
+            ("Actions", RackHit::Word(panels::Word::Actions)),
+        ] {
+            let mnemonic = match hit {
+                RackHit::Word(word) if hotkeys => word.mnemonic().map(|(_, index)| index),
+                _ => None,
+            };
+            let drawn = d.menu_word(&mut c.surface, (x, 0), text, label, mnemonic, d.ink);
+            if drawn == 0 {
+                break;
+            }
+            let cells = c.cells(
+                R::new(x.saturating_sub(6), 0, drawn + 12, text),
+                c.rect.y,
+                rows,
+            );
+            c.hits.push((cells, hit));
+            x += drawn + 16;
+        }
+    }
+    if right {
+        let (_, edge) = c.sides();
+        let w = desk::width("Help", FONT, false);
+        if edge > w + 8 {
+            let x = edge - w - 6;
+            d.menu_word(&mut c.surface, (x, 0), text, "Help", None, d.ink);
+            let cells = c.cells(R::new(x.saturating_sub(6), 0, w + 12, text), c.rect.y, rows);
+            c.hits.push((cells, RackHit::Action(Action::Help)));
+        }
+    }
+    d.groove(&mut c.surface, 0, menu.saturating_sub(2), width);
+}
+
+/// `"PREVIEW · notes.txt"` as a window title: `"Preview - notes.txt"`.
+fn window_title(title: &str) -> String {
+    let (head, rest) = title.split_once(" · ").unwrap_or((title, ""));
+    let head = if head.contains('/') {
+        head.to_string()
+    } else {
+        let mut chars = head.chars();
+        chars
+            .next()
+            .map(|first| {
+                first
+                    .to_uppercase()
+                    .chain(chars.flat_map(char::to_lowercase))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    if rest.is_empty() {
+        head
+    } else {
+        format!("{head} - {rest}")
+    }
+}
+
+/// A pane whose contents still come from cells: a title strip over a well.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn pane(
+    scene: &Scene,
+    rect: Rect,
+    title: &str,
+    words: &[panels::Word],
+    colors: &Colors,
+    cell: (u16, u16),
+    hotkeys: bool,
+    focused: bool,
+    plain: &str,
+    d: Desk,
+) -> Component {
+    use starcore::chrome::header::{self, Word as _};
+    let mut c = Canvas::new(rect, cell, colors, &scene.placements);
+    let (width, height) = (c.surface.width, c.surface.height);
+    let (left, right) = c.sides();
+    let strip = c.strip_rect();
+    let slots = header::slots(rect, words);
+    let first = slots
+        .iter()
+        .map(|(_, slot)| c.pixels(*slot).x)
+        .min()
+        .unwrap_or(strip.x + strip.width);
+    let reserve = (strip.x + strip.width).saturating_sub(first);
+    d.strip(
+        &mut c.surface,
+        strip,
+        &window_title(title),
+        focused,
+        reserve,
+    );
+    let ink = if focused { d.title_ink } else { d.ink };
+    for (word, slot) in slots {
+        let px = c.pixels(slot);
+        if word == panels::Word::Close {
+            let side = 16.min(strip.height.saturating_sub(4));
+            let x = (px.x + px.width.saturating_sub(side) / 2)
+                .min((strip.x + strip.width).saturating_sub(side + 3));
+            d.close(
+                &mut c.surface,
+                R::new(x, strip.y + (strip.height - side) / 2, side, side),
+            );
+        } else {
+            let mnemonic = word.mnemonic().filter(|_| hotkeys).map(|(_, index)| index);
+            d.menu_word(
+                &mut c.surface,
+                (px.x, strip.y),
+                strip.height,
+                &word.word(),
+                mnemonic,
+                ink,
+            );
+        }
+    }
+    if rect.width > 4 && rect.height > 4 {
+        let (top, _) = c.band(rect.y + 3);
+        let well = R::new(
+            left,
+            top.saturating_sub(2),
+            right - left,
+            height.saturating_sub(top.saturating_sub(2) + 4),
+        );
+        d.sink(&mut c.surface, well, d.field);
+        let inner = desk::inset(well, d.edge());
+        let body = Rect::new(rect.x + 1, rect.y + 2, rect.width - 2, rect.height - 3);
+        let summary = title
+            .starts_with("PREVIEW")
+            .then(|| panels::preview::body(rect).y);
+        let clip = |px: R| -> R {
+            let x = px.x.max(inner.x);
+            let y = px.y.max(inner.y);
+            let x1 = (px.x + px.width).min(inner.x + inner.width);
+            let y1 = (px.y + px.height).min(inner.y + inner.height);
+            R::new(x, y, x1.saturating_sub(x), y1.saturating_sub(y))
+        };
+        let mut labels = Vec::new();
+        for span in &scene.spans {
+            if span.y < body.y || span.y >= body.bottom() {
+                continue;
+            }
+            let mut x = span.x;
+            let mut start = None;
+            let mut end = 0;
+            let mut column = 0;
+            for (byte, cluster) in starcore::wrap::clusters(&span.text) {
+                let w = starcore::wrap::width_of(cluster);
+                if x >= body.x && x + w <= body.right() {
+                    if start.is_none() {
+                        start = Some(byte);
+                        column = x;
+                    }
+                    end = byte + cluster.len();
+                }
+                x = x.saturating_add(w);
+            }
+            let Some(start) = start else {
+                continue;
+            };
+            let text = &span.text[start..end];
+            // The cells' own panel colour is the well; only a span that
+            // states another background is painted.
+            if !span.background.eq_ignore_ascii_case(plain) {
+                let background =
+                    clip(c.pixels(Rect::new(column, span.y, starcore::wrap::width_of(text), 1)));
+                if background.width > 0 && background.height > 0 {
+                    c.surface.fill(background, &span.background, 0);
+                }
+            }
+            let text = text.trim_end_matches(' ');
+            if text.is_empty() || text.trim_start().starts_with(['│', '├', '└', '─']) {
+                continue;
+            }
+            let lead = text.len() - text.trim_start_matches(' ').len();
+            let column = if Some(span.y) == summary {
+                body.x + 1
+            } else {
+                column + lead as u16
+            };
+            let px = clip(c.pixels(Rect::new(
+                column,
+                span.y,
+                body.right().saturating_sub(column),
+                1,
+            )));
+            labels.push((
+                px,
+                text.trim_start_matches(' '),
+                &span.foreground,
+                span.bold,
+                Some(span.y) == summary,
+            ));
+        }
+        for (px, text, foreground, bold, sans) in labels {
+            if px.width == 0 || px.height == 0 {
+                continue;
+            }
+            c.surface.nodes.push(Primitive::Text {
+                rect: px,
+                text: text.into(),
+                color: if sans {
+                    rack::hex(d.dim)
+                } else {
+                    foreground.clone()
+                },
+                size: if sans { FONT } else { 12 },
+                bold,
+                mono: !sans,
+            });
+        }
+    }
+    let _ = width;
+    Component::Surface {
+        rect: rect.into(),
+        surface: c.surface,
+    }
+}
+
+/// A directory preview: dotted connectors, folders and documents.
+pub(in crate::ui::app) fn tree(
+    rows: &[String],
+    scroll: usize,
+    size: (u16, u16),
+    d: &Desk,
+) -> (Surface, usize, usize) {
+    let (width, height) = size;
+    let visible = usize::from(height / TREE_ROW).clamp(1, 128);
+    let scroll = scroll.min(rows.len().saturating_sub(visible));
+    let mut s = Surface::new(width, height, rack::hex(d.field)).with_bundled_ui_text();
+    let line_color = rack::hex(d.shadow);
+    // Dots cost a node each; a deep, tall tree falls back to solid lines
+    // rather than run past the surface's node limit.
+    let stroke = |s: &mut Surface, x: u16, y: u16, len: u16, vertical: bool| {
+        if x >= width || y >= height {
+            return;
+        }
+        let len = if vertical {
+            len.min(height - y)
+        } else {
+            len.min(width - x)
+        };
+        if s.nodes.len() > 3000 {
+            let rect = if vertical {
+                R::new(x, y, 1, len)
+            } else {
+                R::new(x, y, len, 1)
+            };
+            s.fill(rect, &line_color, 0);
+            return;
+        }
+        let from = if vertical { y } else { x };
+        for at in (from..from + len).filter(|at| at % 2 == 0) {
+            let rect = if vertical {
+                R::new(x, at, 1, 1)
+            } else {
+                R::new(at, y, 1, 1)
+            };
+            s.fill(rect, &line_color, 0);
+        }
+    };
+    for (index, line) in rows.iter().skip(scroll).take(visible).enumerate() {
+        let y = index as u16 * TREE_ROW;
+        if y + TREE_ROW > height {
+            break;
+        }
+        let chars: Vec<char> = line.chars().collect();
+        let mut at = 0;
+        let mut x = 4u16;
+        let mut branched = false;
+        while !branched && at + 4 <= chars.len() {
+            let group: String = chars[at..at + 4].iter().collect();
+            let center = x + 7;
+            match group.as_str() {
+                "│   " => stroke(&mut s, center, y, TREE_ROW, true),
+                "    " => {}
+                "├── " => {
+                    stroke(&mut s, center, y, TREE_ROW, true);
+                    stroke(&mut s, center, y + TREE_ROW / 2, 9, false);
+                    branched = true;
+                }
+                "└── " => {
+                    stroke(&mut s, center, y, TREE_ROW / 2 + 1, true);
+                    stroke(&mut s, center, y + TREE_ROW / 2, 9, false);
+                    branched = true;
+                }
+                _ => break,
+            }
+            at += 4;
+            x += TREE_STEP;
+        }
+        let rest: String = chars[at..].iter().collect();
+        if !branched {
+            // A notice or "Empty directory": words, not an entry.
+            desk::label(
+                &mut s,
+                R::new(8.min(width), y, width.saturating_sub(16), TREE_ROW),
+                rest.trim(),
+                d.dim,
+                FONT,
+                false,
+            );
+            continue;
+        }
+        let (icon, name) = rest.split_once(' ').unwrap_or(("", rest.as_str()));
+        let folder = icon == "▸";
+        if folder {
+            d.folder(&mut s, x + 2, y + 3);
+        } else {
+            d.document(&mut s, x + 2, y + 3);
+        }
+        let name = if folder {
+            name.replacen('/', "", 1)
+        } else {
+            name.to_string()
+        };
+        let text = x + 22;
+        if text < width {
+            desk::label(
+                &mut s,
+                R::new(text, y, width - text, TREE_ROW),
+                name,
+                d.ink,
+                FONT,
+                false,
+            );
+        }
+    }
+    (s, scroll, visible)
+}
+
+/// A scroller's trough and knob, drawn over the cells its track is grabbed by.
+pub(in crate::ui::app) fn scroller(
+    track: Rect,
+    thumb: starcore::chrome::scrollbar::Thumb,
+    d: &Desk,
+    cell: (u16, u16),
+    placements: &[Placement],
+) -> Component {
+    // A file list records a two-cell track. The other panes' tracks are one
+    // cell on the well's right edge and are widened to match.
+    let own = track.width >= 2;
+    let wide = if own {
+        track
+    } else {
+        Rect::new(track.x.saturating_sub(1), track.y, 2, track.height)
+    };
+    let bounds = pixel_bounds(wide, cell, placements);
+    let (width, height) = (bounds.width.max(1), bounds.height.max(1));
+    let mut s = Surface::new(width, height, "transparent".into()).with_physical_text();
+    let edge = d.edge().min(width / 2);
+    let left = own && d.scroller_left();
+    // The well's bevel runs down the scroller's outer side.
+    let x = if left { edge } else { 0 };
+    let w = width - edge;
+    d.trough(&mut s, R::new(x, 0, w, height));
+    let line = if left { x + w - 1 } else { x };
+    s.fill(R::new(line, 0, 1, height), &rack::hex(d.shadow), 0);
+    let knob = pixel_bounds(
+        Rect::new(wide.x, track.y + thumb.start, wide.width, thumb.len.max(1)),
+        cell,
+        placements,
+    );
+    let y = knob.y.saturating_sub(bounds.y).min(height - 1);
+    let h = knob.height.min(height - y);
+    let (kx, kw) = if left { (x, w - 1) } else { (x + 1, w - 1) };
+    let pad = u16::from(d.scroller_left());
+    d.knob(
+        &mut s,
+        R::new(
+            kx + pad,
+            y + pad,
+            kw.saturating_sub(pad * 2),
+            h.saturating_sub(pad * 2),
+        ),
+    );
+    Component::Surface {
+        rect: wide.into(),
+        surface: s,
+    }
+}
+
+impl App {
+    /// The file pane, or both of Commander's.
+    pub(super) fn desk_files(
+        &mut self,
+        scene: &mut Scene,
+        regions: &Regions,
+        cell: (u16, u16),
+        d: Desk,
+        hits: &mut Vec<(Rect, RackHit)>,
+        breadcrumb_hits: &mut Vec<(Rect, usize, PathBuf)>,
+    ) {
+        use panels::stack::{Kind, Mark};
+        let stack = regions.rect_of(ModuleId::Stack);
+        let palette = self.theme.rack.clone();
+        let hotkeys = self.native_header_hotkeys(ModuleId::Stack);
+        let panes = if self.commander { 2 } else { 1 };
+        let mut tracks = Vec::new();
+        for pane in 0..panes {
+            let rect = if self.commander {
+                pane_rect(stack, pane)
+            } else {
+                stack
+            };
+            let mut c = Canvas::new(rect, cell, &palette, &scene.placements);
+            let height = c.surface.height;
+            let menu = menu_height(&scene.placements, rect, cell);
+            menu_bar(
+                &mut c,
+                &d,
+                menu,
+                hotkeys,
+                3,
+                pane == 0 && !regions.workspace_sidebar,
+                pane + 1 == panes,
+            );
+            let view = if self.commander {
+                self.pane_view(pane)
+            } else {
+                self.stack_view()
+            };
+            let body = starcore::chrome::frame::body(rect, &panels::words(ModuleId::Stack));
+            let split = panels::stack::split(body, view.crumbs.len(), view.fold_rows);
+            let list = split.list;
+            let (left, right) = c.sides();
+            if list.height < 3 || right < left + 160 {
+                c.finish(scene, hits);
+                continue;
+            }
+            for span in &scene.spans {
+                if split.crumbs.contains((span.x, span.y).into()) {
+                    let px = c.pixels(Rect::new(span.x, span.y, split.crumbs.right() - span.x, 1));
+                    desk::label(
+                        &mut c.surface,
+                        px,
+                        span.text.trim_end(),
+                        d.dim,
+                        SMALL,
+                        false,
+                    );
+                }
+            }
+
+            // The toolbar: Up, the path in a sunken field, then the actions.
+            let (tool_y, tool_height) = c.band(split.rule.y);
+            let tall = tool_height.saturating_sub(if tool_height >= 20 { 3 } else { 1 });
+            let wide = |text: &str| desk::width(text, FONT, false) + 20;
+            let mut tools = vec![
+                ("Yank", RackHit::Pane(pane, Action::Yank), false),
+                ("Paste", RackHit::Pane(pane, Action::Paste), false),
+                ("Move", RackHit::Pane(pane, Action::QueueMove), false),
+                (
+                    "Hidden",
+                    RackHit::Word(panels::Word::Hidden),
+                    self.view.show_hidden,
+                ),
+            ];
+            let up = wide("Up");
+            let span = |tools: &[(&str, RackHit, bool)]| -> u16 {
+                tools.iter().map(|(text, _, _)| wide(text) + 4).sum()
+            };
+            while !tools.is_empty() && left + up + 4 + 140 + span(&tools) > right {
+                tools.pop();
+            }
+            c.push_button(
+                &d,
+                R::new(left, tool_y, up, tall),
+                "Up",
+                RackHit::Pane(pane, Action::Pop),
+                false,
+                split.rule.y,
+            );
+            let field = R::new(
+                left + up + 4,
+                tool_y,
+                right.saturating_sub(left + up + 4 + span(&tools)),
+                tall,
+            );
+            let mut x = field.x + field.width + 4;
+            for (text, hit, pressed) in tools {
+                c.push_button(
+                    &d,
+                    R::new(x, tool_y, wide(text), tall),
+                    text,
+                    hit,
+                    pressed,
+                    split.rule.y,
+                );
+                x += wide(text) + 4;
+            }
+            d.sink(&mut c.surface, field, d.field);
+            let inner = R::new(
+                field.x + 6,
+                field.y + 1,
+                field.width.saturating_sub(12),
+                field.height.saturating_sub(2),
+            );
+            let path = if self.commander {
+                &self.panes[pane].dir
+            } else {
+                &self.view.active_dir
+            };
+            let editing = (pane == self.active_pane)
+                .then_some(self.filter.as_ref())
+                .flatten();
+            let query = editing
+                .map(|input| {
+                    let mut query = input.text().to_string();
+                    query.insert(input.cursor(), '|');
+                    query
+                })
+                .or_else(|| view.filter.map(str::to_string));
+            if let Some(query) = query {
+                let lead = desk::width("Filter:", FONT, true) + 6;
+                desk::label(&mut c.surface, inner, "Filter:", d.ink, FONT, true);
+                desk::label(
+                    &mut c.surface,
+                    R::new(
+                        inner.x + lead,
+                        inner.y,
+                        inner.width.saturating_sub(lead),
+                        inner.height,
+                    ),
+                    query,
+                    d.ink,
+                    FONT,
+                    false,
+                );
+                let cells = c.cells(field, split.rule.y, 1);
+                c.hits.push((cells, RackHit::Word(panels::Word::Filter)));
+            } else {
+                let area = c.cells(field, split.rule.y, 1);
+                let crumbs = breadcrumb_slots(area, path, &self.view.home);
+                let end = inner.x + inner.width;
+                let mut x = inner.x;
+                for (index, (_, label, target)) in crumbs.iter().enumerate() {
+                    let current = target == path;
+                    let w = desk::width(label, FONT, current) + 2;
+                    if x + w > end {
+                        break;
+                    }
+                    desk::label(
+                        &mut c.surface,
+                        R::new(x, inner.y, w, inner.height),
+                        label.as_str(),
+                        d.ink,
+                        FONT,
+                        current,
+                    );
+                    let cells = c.cells(R::new(x, field.y, w, field.height), split.rule.y, 1);
+                    breadcrumb_hits.push((cells, pane, target.clone()));
+                    x += w;
+                    if index + 1 < crumbs.len() && label != "/" && x + 14 <= end {
+                        desk::label_centered(
+                            &mut c.surface,
+                            R::new(x, inner.y, 14, inner.height),
+                            "/",
+                            d.dim,
+                            FONT,
+                            false,
+                        );
+                        x += 14;
+                    } else {
+                        x += 2;
+                    }
+                }
+                if view.truncated {
+                    desk::label_right(
+                        &mut c.surface,
+                        R::new(x.min(end), inner.y, end.saturating_sub(x), inner.height),
+                        "truncated",
+                        d.dim,
+                        SMALL,
+                        false,
+                    );
+                }
+            }
+
+            // The list: a sunken well holding the headings, rows and scroller.
+            let edge = d.edge();
+            let (head_y, head_height) = c.band(list.y - 1);
+            let (last_y, last_height) = c.band(list.bottom() - 1);
+            let bottom = (last_y + last_height + edge).min(height);
+            let top = head_y.saturating_sub(edge);
+            d.sink(
+                &mut c.surface,
+                R::new(left, top, right - left, bottom - top),
+                d.list,
+            );
+            let lead = d.scroller_left();
+            let bar_x = if lead { rect.x + 1 } else { rect.right() - 3 };
+            let bar = c.pixels(Rect::new(bar_x, list.y, 2, 1));
+            // The well's bevel takes the scroller's outer pixels.
+            let (sx, sw) = if lead {
+                (bar.x + edge, bar.width.saturating_sub(edge))
+            } else {
+                (bar.x, bar.width.saturating_sub(edge))
+            };
+            let (x0, x1) = if lead {
+                (bar.x + bar.width, right - edge)
+            } else {
+                (left + edge, bar.x)
+            };
+            let arrows = if lead {
+                // NeXTSTEP keeps both arrows together at the foot.
+                [(list.bottom() - 2, true), (list.bottom() - 1, false)]
+            } else {
+                [(list.y - 1, true), (list.bottom() - 1, false)]
+            };
+            let track = if lead {
+                Rect::new(bar_x, list.y - 1, 2, list.height - 1)
+            } else {
+                Rect::new(bar_x, list.y, 2, list.height - 1)
+            };
+            let (track_y, _) = c.band(track.y);
+            let (track_end, track_last) = c.band(track.bottom() - 1);
+            d.trough(
+                &mut c.surface,
+                R::new(sx, track_y, sw, track_end + track_last - track_y),
+            );
+            let line = if lead { sx + sw - 1 } else { sx };
+            c.surface.fill(
+                R::new(line, top + edge, 1, bottom.saturating_sub(top + edge * 2)),
+                &rack::hex(d.shadow),
+                0,
+            );
+            for (row, upward) in arrows {
+                let (y, h) = c.band(row);
+                let (ax, aw) = if lead { (sx, sw - 1) } else { (sx + 1, sw - 1) };
+                d.arrow(&mut c.surface, R::new(ax, y, aw, h), upward);
+                c.hits.push((
+                    Rect::new(bar_x, row, 2, 1),
+                    RackHit::Pane(
+                        pane,
+                        if upward {
+                            Action::CursorUp
+                        } else {
+                            Action::CursorDown
+                        },
+                    ),
+                ));
+            }
+            tracks.push((
+                if self.commander {
+                    Bar::Commander(pane)
+                } else {
+                    Bar::Stack
+                },
+                track,
+                view.rows.len() as u32,
+                view.scroll as u32,
+                u32::from(list.height),
+            ));
+
+            let available = x1.saturating_sub(x0);
+            let size_width = if available >= 260 { 96 } else { 0 };
+            let time_width = if available >= 520 { 96 } else { 0 };
+            let kind_width = if available >= 380 { 72 } else { 0 };
+            let name_width = available - size_width - time_width - kind_width;
+            let size_x = x0 + name_width;
+            let time_x = size_x + size_width;
+            let kind_x = time_x + time_width;
+            for (x, w, text, right_aligned) in [
+                (x0, name_width, "Name", false),
+                (size_x, size_width, "Size", true),
+                (time_x, time_width, "Modified", false),
+                (kind_x, kind_width, "Type", false),
+            ] {
+                if w == 0 {
+                    continue;
+                }
+                d.raise(&mut c.surface, R::new(x, head_y, w, head_height));
+                let text_rect = R::new(x + 8, head_y, w.saturating_sub(16), head_height);
+                if right_aligned {
+                    desk::label_right(&mut c.surface, text_rect, text, d.ink, FONT, false);
+                } else {
+                    desk::label(&mut c.surface, text_rect, text, d.ink, FONT, false);
+                }
+            }
+            for (index, row) in view
+                .rows
+                .iter()
+                .enumerate()
+                .skip(view.scroll)
+                .take(usize::from(list.height))
+            {
+                let (y, h) = c.band(list.y + (index - view.scroll) as u16);
+                let selected = view.focused && index == view.cursor;
+                let marked = row.mark == Mark::Marked;
+                let (ink, meta) = if selected {
+                    c.surface
+                        .fill(R::new(x0, y, available, h), &rack::hex(d.select), 0);
+                    (d.select_ink, d.select_ink)
+                } else {
+                    if marked {
+                        c.surface.fill(
+                            R::new(x0, y, available, h),
+                            &rack::hex(d.list.mix(d.title, 0.18)),
+                            0,
+                        );
+                    }
+                    (d.ink, d.dim)
+                };
+                if h >= 14 {
+                    let icon_y = y + (h - 14) / 2;
+                    if row.kind == Kind::Dir {
+                        d.folder(&mut c.surface, x0 + 6, icon_y);
+                    } else {
+                        d.document(&mut c.surface, x0 + 6, icon_y);
+                    }
+                }
+                desk::label(
+                    &mut c.surface,
+                    R::new(x0 + 28, y, name_width.saturating_sub(34), h),
+                    row.name.trim_end_matches('/'),
+                    ink,
+                    FONT,
+                    marked,
+                );
+                if size_width > 0 {
+                    desk::label_right(
+                        &mut c.surface,
+                        R::new(size_x + 8, y, size_width - 16, h),
+                        row.size.as_str(),
+                        meta,
+                        FONT,
+                        false,
+                    );
+                }
+                if time_width > 0 {
+                    desk::label(
+                        &mut c.surface,
+                        R::new(time_x + 8, y, time_width - 12, h),
+                        row.time.as_str(),
+                        meta,
+                        FONT,
+                        false,
+                    );
+                }
+                if kind_width > 0 {
+                    desk::label(
+                        &mut c.surface,
+                        R::new(kind_x + 8, y, kind_width - 12, h),
+                        row.ext.as_str(),
+                        meta,
+                        FONT,
+                        false,
+                    );
+                }
+            }
+            if view.loading || view.error.is_some() {
+                let (y, h) = c.band(list.y);
+                desk::label_centered(
+                    &mut c.surface,
+                    R::new(x0, y, available, h * 3),
+                    view.error.unwrap_or("Reading directory…"),
+                    d.dim,
+                    FONT,
+                    false,
+                );
+            }
+            c.finish(scene, hits);
+        }
+        for (bar, track, total, above, visible) in tracks {
+            self.bars.record_viewport(bar, track, total, above, visible);
+        }
+    }
+
+    /// The workspace column, under the menu bar's left end. `false` when the
+    /// workspaces are not in a sidebar and the rack's strip should be drawn.
+    pub(in crate::ui::app) fn desk_workspace(
+        &mut self,
+        scene: &mut Scene,
+        regions: &Regions,
+        cell: (u16, u16),
+    ) -> bool {
+        use crate::ui::tabs::Hit;
+        let (Some(d), Some(rect)) = (self.theme.rack.desk(), regions.tabs) else {
+            return false;
+        };
+        if !regions.workspace_sidebar {
+            return false;
+        }
+        let palette = self.theme.rack.clone();
+        let stack = regions.rect_of(ModuleId::Stack);
+        let first_pane = if self.commander {
+            pane_rect(stack, 0)
+        } else {
+            stack
+        };
+        let menu = menu_height(&scene.placements, first_pane, cell);
+        let hotkeys = self.native_header_hotkeys(ModuleId::Stack);
+        let mut c = Canvas::new(rect, cell, &palette, &scene.placements);
+        let (width, height) = (c.surface.width, c.surface.height);
+        menu_bar(&mut c, &d, menu, hotkeys, 1, true, false);
+        let x = 8.min(width);
+        let edge = width.saturating_sub(GUTTER);
+        let (first, _) = c.band(rect.y + 2);
+        if first > menu + 10 {
+            desk::label(
+                &mut c.surface,
+                R::new(x, menu, edge.saturating_sub(x), first - menu - 2),
+                "Workspaces",
+                d.ink,
+                FONT,
+                true,
+            );
+        }
+        let foot = self
+            .tab_hits
+            .iter()
+            .find(|(_, hit)| matches!(hit, Hit::NavigationMode))
+            .map_or(height, |(r, _)| {
+                // The button sits at the foot of its two rows.
+                let r = c.pixels(*r);
+                (r.y + r.height).saturating_sub(22.min(r.height) + 3 + 6)
+            });
+        let well = R::new(
+            x,
+            first.saturating_sub(2),
+            edge.saturating_sub(x),
+            foot.saturating_sub(first.saturating_sub(2)),
+        );
+        d.sink(&mut c.surface, well, d.list);
+        let inner = desk::inset(well, d.edge());
+        let items = self.tab_items();
+        let active = self.core.state().tabs.active().id;
+        let sidebar_mode =
+            self.cfg.ui.workspace_navigation == crate::config::WorkspaceNavigation::Sidebar;
+        for (cells, hit) in &self.tab_hits {
+            let r = c.pixels(*cells);
+            match hit {
+                Hit::Tab(id) => {
+                    let Some(item) = items.iter().find(|item| item.id == *id) else {
+                        continue;
+                    };
+                    if r.y < inner.y || r.y + r.height > inner.y + inner.height {
+                        continue;
+                    }
+                    let selected = *id == active;
+                    let (ink, dim) = if selected {
+                        c.surface.fill(
+                            R::new(inner.x, r.y, inner.width, r.height),
+                            &rack::hex(d.select),
+                            0,
+                        );
+                        (d.select_ink, d.select_ink)
+                    } else {
+                        (d.ink, d.dim)
+                    };
+                    let half = r.height / 2;
+                    let text = R::new(inner.x + 7, r.y + 2, inner.width.saturating_sub(14), half);
+                    desk::label(&mut c.surface, text, item.label.as_str(), ink, FONT, true);
+                    desk::label(
+                        &mut c.surface,
+                        R::new(text.x, r.y + half, text.width, half.saturating_sub(2)),
+                        item.location.as_str(),
+                        dim,
+                        SMALL,
+                        false,
+                    );
+                }
+                Hit::NavigationMode => {
+                    let tall = 22.min(r.height);
+                    d.button(
+                        &mut c.surface,
+                        R::new(x, r.y + r.height - tall - 3, edge.saturating_sub(x), tall),
+                        if sidebar_mode {
+                            "Numbered tabs"
+                        } else {
+                            "Sidebar"
+                        },
+                        false,
+                    );
+                }
+                Hit::New | Hit::Manage => {
+                    let tall = 22.min(r.height);
+                    let half = edge.saturating_sub(x + 4) / 2;
+                    let (bx, text) = if matches!(hit, Hit::New) {
+                        (x, "New")
+                    } else {
+                        (x + half + 4, "Manage")
+                    };
+                    d.button(&mut c.surface, R::new(bx, r.y + 3, half, tall), text, false);
+                }
+                _ => {}
+            }
+        }
+        let mut hits = vec![];
+        c.finish(scene, &mut hits);
+        self.graphical.as_mut().unwrap().rack_hits.extend(hits);
+        true
+    }
+
+    /// The status bar: a row of sunken fields.
+    pub(super) fn desk_footer(
+        &mut self,
+        scene: &mut Scene,
+        regions: &Regions,
+        cell: (u16, u16),
+        d: Desk,
+    ) {
+        let area = regions.status;
+        let palette = self.theme.rack.clone();
+        let mut c = Canvas::new(area, cell, &palette, &scene.placements);
+        let (width, height) = (c.surface.width, c.surface.height);
+        if width < 40 || height < 12 {
+            return;
+        }
+        c.surface
+            .fill(R::new(0, 0, width, 1), &rack::hex(d.light), 0);
+        let tall = height.saturating_sub(6).max(8);
+        let y = (height - tall) / 2 + 1;
+        let y = y.min(height - tall);
+        let mode = if self.commander {
+            if self.active_pane == 0 {
+                "LEFT"
+            } else {
+                "RIGHT"
+            }
+        } else {
+            "FOLD"
+        };
+        let (entries, free) = {
+            let view = if self.commander {
+                self.pane_view(self.active_pane)
+            } else {
+                self.stack_view()
+            };
+            let marked = view
+                .rows
+                .iter()
+                .filter(|row| row.mark == panels::stack::Mark::Marked)
+                .count();
+            (
+                format!("{} entries, {marked} marked", view.rows.len()),
+                view.space
+                    .map(|(_, free)| format!("{} free", crate::fold::format::size(free))),
+            )
+        };
+        let (message, color, progress) = {
+            let status = self.status_view(Instant::now());
+            let fresh = status
+                .note
+                .filter(|(_, _, at)| status.now.duration_since(*at) < status::NOTE_FOR);
+            let message = fresh
+                .map(|(text, _, _)| text.to_string())
+                .unwrap_or_else(|| status.progress.unwrap_or("Ready").to_string());
+            let color = match fresh.map(|(_, level, _)| level) {
+                Some(NoteLevel::Error) => self.theme.error,
+                Some(NoteLevel::Warning) => self.theme.warn,
+                _ => d.ink,
+            };
+            (message, color, fresh.is_none() && status.progress.is_some())
+        };
+        let field = |c: &mut Canvas<'_>,
+                     x: u16,
+                     w: u16,
+                     text: &str,
+                     ink,
+                     bold: bool,
+                     hit: Option<RackHit>| {
+            let rect = R::new(x, y, w, tall);
+            d.sink(&mut c.surface, rect, d.face);
+            desk::label(
+                &mut c.surface,
+                R::new(x + 7, y, w.saturating_sub(12), tall),
+                text,
+                ink,
+                FONT,
+                bold,
+            );
+            if let Some(hit) = hit {
+                let cells = c.cells(rect, area.y, area.height);
+                c.hits.push((cells, hit));
+            }
+        };
+        let mode_width = desk::width("RIGHT", FONT, true) + 18;
+        let mut x = 4u16;
+        field(&mut c, x, mode_width, mode, d.ink, true, None);
+        x += mode_width + 2;
+        // The right-hand fields give way, last first, before the message does.
+        let mut tail: Vec<(String, Option<RackHit>)> = vec![(entries, None)];
+        if let Some(free) = free {
+            tail.push((free, None));
+        }
+        tail.push(("b Places".into(), Some(RackHit::Word(panels::Word::Places))));
+        tail.push(("/ Filter".into(), Some(RackHit::Word(panels::Word::Filter))));
+        tail.push(("? Help".into(), Some(RackHit::Action(Action::Help))));
+        let wide = |text: &str| desk::width(text, FONT, false) + 18;
+        let span = |tail: &[(String, Option<RackHit>)]| -> u16 {
+            tail.iter().map(|(text, _)| wide(text) + 2).sum()
+        };
+        while !tail.is_empty() && x + 160 + span(&tail) + 4 > width {
+            tail.pop();
+        }
+        let message_width = width.saturating_sub(x + span(&tail) + 4);
+        field(
+            &mut c,
+            x,
+            message_width,
+            &message,
+            color,
+            false,
+            progress.then_some(RackHit::Action(Action::FocusOperations)),
+        );
+        x += message_width + 2;
+        for (text, hit) in tail {
+            let w = wide(&text);
+            field(&mut c, x, w, &text, d.ink, false, hit);
+            x += w + 2;
+        }
+        let mut hits = vec![];
+        c.finish(scene, &mut hits);
+        self.graphical.as_mut().unwrap().rack_hits.extend(hits);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn desk(id: &str) -> Desk {
+        crate::ui::theme::tests_support::theme(id)
+            .rack
+            .desk()
+            .expect("a desktop theme")
+    }
+
+    #[test]
+    fn a_pane_title_reads_as_a_window_title() {
+        assert_eq!(window_title("PREVIEW · notes.txt"), "Preview - notes.txt");
+        assert_eq!(window_title("OPERATIONS"), "Operations");
+        assert_eq!(window_title("STAR/AMP"), "STAR/AMP");
+    }
+
+    #[test]
+    fn a_tree_draws_inside_its_surface_and_clamps_its_scroll() {
+        let rows: Vec<String> = [
+            "├── ▸ assets/",
+            "│   ├── · one.png",
+            "│   └── · two.png",
+            "└── · notes.txt",
+            "… 3 more",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect();
+        for id in ["os2-warp", "nextstep"] {
+            let (surface, scroll, visible) = tree(&rows, 40, (240, 60), &desk(id));
+            assert_eq!(visible, 3);
+            assert_eq!(scroll, 2);
+            surface.validate().unwrap();
+        }
+    }
+
+    #[test]
+    fn a_deep_tree_stays_under_the_node_limit() {
+        let rows: Vec<String> = (0..200)
+            .map(|i| format!("│   │   │   │   ├── · file-{i}.txt"))
+            .collect();
+        let (surface, _, _) = tree(&rows, 0, (600, 2560), &desk("os2-warp"));
+        surface.validate().unwrap();
+    }
+}

@@ -17,18 +17,34 @@ use super::{empty, fit, rgb, width_of, words, ModuleId, HEADING};
 use crate::ui::theme::Theme;
 use crate::ui::{Bar, Bars};
 
-thread_local! {
-    static RACK_COLUMNS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+/// How a native file pane spends the rows around its listing.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Rows {
+    /// Cell layout: nothing reserved.
+    Cells,
+    /// The rack: column labels above; a summary, a toolbar and a footer below.
+    Rack,
+    /// Desktop chrome: column labels above only. Its toolbar shares the rule's
+    /// row and its summary lives in the status bar.
+    Desk,
 }
-pub struct RackScope(bool);
+thread_local! {
+    static RACK_COLUMNS: std::cell::Cell<Rows> = const { std::cell::Cell::new(Rows::Cells) };
+}
+pub struct RackScope(Rows);
 impl Drop for RackScope {
     fn drop(&mut self) {
         RACK_COLUMNS.set(self.0);
     }
 }
 /// Match the full native browser's reserved rows across drawing and input.
-pub fn rack_scope(enabled: bool) -> RackScope {
-    RackScope(RACK_COLUMNS.replace(enabled))
+/// `desk` selects the desktop chrome's leaner arrangement.
+pub fn rack_scope(enabled: bool, desk: bool) -> RackScope {
+    RackScope(RACK_COLUMNS.replace(match (enabled, desk) {
+        (false, _) => Rows::Cells,
+        (true, false) => Rows::Rack,
+        (true, true) => Rows::Desk,
+    }))
 }
 
 /// Whether a row carries a mark glyph, and which.
@@ -160,13 +176,19 @@ pub fn split(body: Rect, depth: usize, fold_rows: u16) -> Split {
     };
     // Graphical column labels and the summary/toolbar share the geometry
     // used by scrolling, pointer selection and file dragging.
-    let rack = RACK_COLUMNS.get() && body.height >= 6;
+    let rows = if body.height >= 6 {
+        RACK_COLUMNS.get()
+    } else {
+        Rows::Cells
+    };
+    let rack = rows != Rows::Cells;
     // Pixel panes already supply their bottom inset. Use the padded body's
     // spare bottom row for the path footer instead of leaving both clearances.
-    let reserved_rows = if rack {
-        4 - u16::from(frame::extra_rows() > 0)
-    } else {
-        0
+    let spare = u16::from(frame::extra_rows() > 0);
+    let reserved_rows = match rows {
+        Rows::Cells => 0,
+        Rows::Rack => 4 - spare,
+        Rows::Desk => 1 - spare,
     };
     let list = Rect {
         y: rule.y + rule.height + u16::from(rack),

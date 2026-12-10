@@ -19,6 +19,8 @@ pub struct Colors {
     /// The selection colour a theme's `[graphical]` table states outright.
     /// Derived palettes keep the quiet accent tint.
     pub selection: Option<Rgb>,
+    /// The period desktop a theme's `[graphical] chrome` asks for.
+    pub chrome: Option<super::desk::Chrome>,
     shared: std::sync::Arc<starcore::native_surface::style::Style>,
     native_skins: bool,
 }
@@ -51,9 +53,15 @@ impl Colors {
             shadow: rgb(&style.colors.shadow),
             square: false,
             selection: None,
+            chrome: None,
             shared: std::sync::Arc::new(style),
             native_skins: true,
         }
+    }
+
+    /// The desktop chrome to draw with, when the theme names one.
+    pub fn desk(&self) -> Option<super::desk::Desk> {
+        self.chrome.map(|chrome| super::desk::Desk::new(chrome, self))
     }
 
     /// The fill behind the row or workspace under the cursor.

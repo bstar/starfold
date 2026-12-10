@@ -131,20 +131,24 @@ fn pixel_placements(
     regions: &Regions,
     commander: bool,
     v: Viewport,
+    desk: bool,
 ) -> Vec<starcore::terminal_graphics::placement::Placement> {
     use starcore::native_surface::{Metrics, PixelRect as R};
     use starcore::terminal_graphics::placement::{self, Placement};
     let cw = (v.width / u32::from(v.columns)).max(1) as u16;
     let ch = (v.height / u32::from(v.rows)).max(1) as u16;
     let metrics = Metrics::from_cell(cw, ch);
+    // Desktop chrome draws its own bevels and wants them close together; the
+    // rack's roomier insets would leave bands of bare window face.
+    let (inset, gap, sidebar, status) = if desk {
+        (4, crate::ui::desk::GUTTER, crate::ui::desk::SIDEBAR, 26)
+    } else {
+        (metrics.inset, metrics.gap, 164, 28)
+    };
     // Kitty owns the space outside the terminal grid. Use the full app
     // background, keeping padding inside panels rather than around the frame.
-    let sidebar_width = if regions.workspace_sidebar { 164 } else { 0 };
-    let sidebar_gap = if regions.workspace_sidebar {
-        metrics.gap
-    } else {
-        0
-    };
+    let sidebar_width = if regions.workspace_sidebar { sidebar } else { 0 };
+    let sidebar_gap = if regions.workspace_sidebar { gap } else { 0 };
     let area = R::new(
         sidebar_width + sidebar_gap,
         0,
@@ -180,7 +184,7 @@ fn pixel_placements(
         .iter()
         .map(|r| {
             if *r == regions.status {
-                28
+                status
             } else if Some(*r) == regions.tabs {
                 // Comfortable label/control height without an extra outer top margin.
                 if r.height >= 5 {
@@ -212,8 +216,8 @@ fn pixel_placements(
                 let player_height = 230u32 * density;
                 let requested = (player_height * u32::from(preview.height - 3))
                     .div_ceil(u32::from(body.height)) as u16
-                    + 2 * metrics.inset
-                    + metrics.gap;
+                    + 2 * inset
+                    + gap;
                 let other_rows: u16 = heights
                     .iter()
                     .enumerate()
@@ -224,21 +228,21 @@ fn pixel_placements(
                 // compact player; normal windows get the standalone artwork.
                 let available = area
                     .height
-                    .saturating_sub(other_rows + metrics.gap * (sources.len() as u16 - 1) + 200);
+                    .saturating_sub(other_rows + gap * (sources.len() as u16 - 1) + 200);
                 heights[index] = requested.min(available.max(metrics.control));
             }
         }
     }
-    let mut targets = placement::column(area, metrics.gap, &heights, flexible);
+    let mut targets = placement::column(area, gap, &heights, flexible);
     let mut result = Vec::new();
     if let Some(sidebar) = regions.tabs.filter(|_| regions.workspace_sidebar) {
         let bottom = targets
             .last()
-            .map_or(area.height, |r| r.y.saturating_sub(metrics.gap));
-        result.push(Placement::new(
-            sidebar.into(),
-            R::new(0, 0, sidebar_width, bottom),
-        ));
+            .map_or(area.height, |r| r.y.saturating_sub(gap));
+        // The desktop's menu bar runs across the sidebar and the file pane, so
+        // the sidebar's surface also covers the gap between them.
+        let width = sidebar_width + if desk { sidebar_gap } else { 0 };
+        result.push(Placement::new(sidebar.into(), R::new(0, 0, width, bottom)));
         if let Some(status) = targets.last_mut() {
             status.x = 0;
             status.width = v.width as u16;
@@ -249,7 +253,7 @@ fn pixel_placements(
             continue;
         }
         if commander && source == regions.rect_of(ModuleId::Stack) {
-            for (pane, target) in placement::split(target, metrics.gap)
+            for (pane, target) in placement::split(target, gap)
                 .into_iter()
                 .enumerate()
             {
@@ -258,7 +262,7 @@ fn pixel_placements(
         } else if deck && i == flexible + 1 {
             for (source, target) in [preview, operations]
                 .into_iter()
-                .zip(placement::split(target, metrics.gap))
+                .zip(placement::split(target, gap))
             {
                 result.push(Placement::new(source.into(), target));
             }
@@ -272,8 +276,9 @@ fn pixel_placements(
             && p.source != regions.status.into()
         {
             p.padding = Some(placement::PanelPadding {
-                inset: metrics.inset,
-                gap: metrics.gap,
+                inset,
+                // The row between a title strip and its contents.
+                gap: if desk { 4 } else { gap },
             });
         }
     }
@@ -443,7 +448,7 @@ impl App {
         }
         let regions = self.layout.last.as_ref()?;
         let viewport = state.viewport?;
-        let placements = pixel_placements(regions, self.commander, viewport);
+        let placements = pixel_placements(regions, self.commander, viewport, self.theme.desktop_chrome());
         let p = placements
             .iter()
             .find(|p| p.source == regions.rect_of(ModuleId::Preview).into())?;
@@ -834,7 +839,7 @@ impl App {
         if content.width == 0 || content.height == 0 {
             return;
         }
-        let placements = pixel_placements(regions, self.commander, viewport);
+        let placements = pixel_placements(regions, self.commander, viewport, self.theme.desktop_chrome());
         let Some(p) = placements.iter().find(|p| p.source == outer.into()) else {
             return;
         };
@@ -849,13 +854,16 @@ impl App {
             (viewport.width / u32::from(viewport.columns).max(1)).max(1) as u16,
             (viewport.height / u32::from(viewport.rows).max(1)).max(1) as u16,
         );
-        let (surface, scroll, visible) = native_tree_surface(
-            &rows,
-            self.preview_scroll,
-            (width, height),
-            cell,
-            &self.theme,
-        );
+        let (surface, scroll, visible) = match self.theme.rack.desk() {
+            Some(d) => rack_scene::desk_tree(&rows, self.preview_scroll, (width, height), &d),
+            None => native_tree_surface(
+                &rows,
+                self.preview_scroll,
+                (width, height),
+                cell,
+                &self.theme,
+            ),
+        };
         self.preview_scroll = scroll;
         scene.components.push(Component::Surface {
             rect: content.into(),
@@ -1501,6 +1509,7 @@ impl Controller for App {
             starcore::chrome::frame::padding_scope(self.graphical.as_ref().unwrap().padded_chrome);
         let _rack = panels::stack::rack_scope(
             self.layout.native_rack && self.layout.last.as_ref().is_some_and(layout::rack_browser),
+            self.theme.desktop_chrome(),
         );
         App::tick(self);
         self.tick_video();
@@ -1632,9 +1641,12 @@ impl Controller for App {
         };
         if pixels {
             scene.background = hex(starcore::theme::Resolve::core(&self.theme).bg);
-            scene.placements = pixel_placements(&regions, self.commander, viewport);
+            scene.placements = pixel_placements(&regions, self.commander, viewport, self.theme.desktop_chrome());
         }
-        let _rack = panels::stack::rack_scope(pixels && layout::rack_browser(&regions));
+        let _rack = panels::stack::rack_scope(
+            pixels && layout::rack_browser(&regions),
+            self.theme.desktop_chrome(),
+        );
         // The preview may have changed the list capacity during this draw.
         // Clamp against that allocation before building native rows and hits.
         self.clamp_scrolls();
@@ -2075,7 +2087,8 @@ impl Controller for App {
             }
             for component in components {
                 match &component {
-                    Component::Panel { rect, .. } => {
+                    Component::Panel { rect, active } => {
+                        let active = *active;
                         let rect = Rect::new(rect.x, rect.y, rect.width, rect.height);
                         let module = if rect == regions.rect_of(ModuleId::Preview) {
                             ModuleId::Preview
@@ -2122,6 +2135,8 @@ impl Controller for App {
                             &self.theme.rack,
                             (cw, ch),
                             self.native_header_hotkeys(module),
+                            active,
+                            &hex(self.theme.panel_bg),
                         );
                         scene.components.push(component);
                         scene.components.push(painted);
@@ -2161,12 +2176,15 @@ impl Controller for App {
             self.rack_scene(&mut scene, &regions, (cw, ch));
             if self.layout.native_rack {
                 self.footer_scene(&mut scene, &regions, (cw, ch));
-                self.workspace_scene(&mut scene, &regions, (cw, ch));
+                if !self.desk_workspace(&mut scene, &regions, (cw, ch)) {
+                    self.workspace_scene(&mut scene, &regions, (cw, ch));
+                }
             }
             // Panel markers supply controller identity, not a second frame.
             // Paint focus last, over the pane's content, using CORE chrome.
             // Otherwise the old thick outline leaks through rounded corners.
-            if !modal {
+            // A period desktop shows focus in the pane's title strip instead.
+            if !modal && !self.theme.desktop_chrome() {
                 let focused: Vec<_> = scene
                     .components
                     .iter()
@@ -2201,11 +2219,33 @@ impl Controller for App {
         self.video_picker_scene(&mut scene);
         // Draw pixel scrollbars from the exact geometry used for pointer grabs.
         // Add before modal chrome so menus can cover the underlying track.
-        let current_scrollbars: Vec<_> = self
-            .bars
-            .visible()
-            .map(|(track, thumb)| scrollbar(track, thumb))
-            .collect();
+        let desk = self.theme.rack.desk().filter(|_| pixels);
+        // A desktop's panes draw their own scrollers; only a bar that belongs
+        // to something else (a prompt's list) keeps the shared artwork.
+        let owned: Vec<Rect> = [
+            Bar::Stack,
+            Bar::Commander(0),
+            Bar::Commander(1),
+            Bar::Preview,
+            Bar::Operations,
+        ]
+        .iter()
+        .filter_map(|bar| self.bars.track_of(*bar))
+        .collect();
+        let mut current_scrollbars = Vec::new();
+        for (track, thumb) in self.bars.visible() {
+            match &desk {
+                Some(d) if owned.contains(&track) => scene.components.push(
+                    rack_scene::desk_scroller(track, thumb, d, (cw, ch), &scene.placements),
+                ),
+                _ => current_scrollbars.push(scrollbar(track, thumb)),
+            }
+        }
+        let base_scrollbars = if desk.is_some() {
+            Vec::new()
+        } else {
+            base_scrollbars
+        };
         let overlay_scrollbars: Vec<_> = if base_buffer.is_some() {
             scene.components.extend(base_scrollbars.iter().cloned());
             current_scrollbars
@@ -2673,6 +2713,7 @@ impl Controller for App {
             starcore::chrome::frame::padding_scope(self.graphical.as_ref().unwrap().padded_chrome);
         let _rack = panels::stack::rack_scope(
             self.layout.native_rack && self.layout.last.as_ref().is_some_and(layout::rack_browser),
+            self.theme.desktop_chrome(),
         );
         if self.graphical.as_ref().unwrap().authorization.is_some() {
             use std::io::Write;
@@ -6457,6 +6498,7 @@ mod tests {
                         let _rack = panels::stack::rack_scope(
                             app.graphical.as_ref().unwrap().uses_pixel_layout()
                                 && layout::rack_browser(&regions),
+                            app.theme.desktop_chrome(),
                         );
                         if app.commander {
                             pane_rect(regions.rect_of(ModuleId::Stack), app.active_pane)

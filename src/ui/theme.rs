@@ -32,6 +32,8 @@ struct GraphicalColors {
     selected: Option<Rgb>,
     border: Option<Rgb>,
     error: Option<Rgb>,
+    /// A period desktop's chrome in place of the rack's: `warp`, `nextstep`.
+    chrome: Option<super::desk::Chrome>,
 }
 #[cfg(feature = "terminal-graphics")]
 impl GraphicalColors {
@@ -247,6 +249,9 @@ pub struct Theme {
     /// `[graphical] selected`, only when the theme file states it.
     #[cfg(feature = "terminal-graphics")]
     graphical_selection: Option<Rgb>,
+    /// `[graphical] chrome`, for the same reason.
+    #[cfg(feature = "terminal-graphics")]
+    graphical_chrome: Option<super::desk::Chrome>,
     #[cfg(feature = "terminal-graphics")]
     graphical_fold: Fold,
     #[cfg(feature = "terminal-graphics")]
@@ -256,6 +261,14 @@ pub struct Theme {
 }
 
 impl Theme {
+    /// Whether graphical mode draws a period desktop's chrome.
+    pub fn desktop_chrome(&self) -> bool {
+        #[cfg(feature = "terminal-graphics")]
+        return self.rack.chrome.is_some();
+        #[cfg(not(feature = "terminal-graphics"))]
+        false
+    }
+
     #[cfg(feature = "terminal-graphics")]
     pub fn set_graphical_palette(&mut self, palette: crate::config::GraphicalPalette) {
         use starcore::native_surface::style::REFERENCE_PALETTE;
@@ -269,6 +282,7 @@ impl Theme {
             self.rack.square = square;
             if palette == self.graphical_palette {
                 self.rack.selection = self.graphical_selection;
+                self.rack.chrome = self.graphical_chrome;
             }
             self.graphical_core = self.core.clone();
             self.rack.apply(&mut self.graphical_core);
@@ -339,12 +353,15 @@ impl Resolve for Theme {
         #[cfg(feature = "terminal-graphics")]
         let graphical_selection = stated_graphical.selected;
         #[cfg(feature = "terminal-graphics")]
+        let graphical_chrome = stated_graphical.chrome;
+        #[cfg(feature = "terminal-graphics")]
         let graphical_palette = stated_graphical.apply(super::rack::Colors::palette(&core));
         #[cfg(feature = "terminal-graphics")]
         let mut rack = super::rack::Colors::from_palette(graphical_palette);
         #[cfg(feature = "terminal-graphics")]
         {
             rack.selection = graphical_selection;
+            rack.chrome = graphical_chrome;
         }
         #[cfg(feature = "terminal-graphics")]
         let mut graphical_core = core.clone();
@@ -367,6 +384,8 @@ impl Resolve for Theme {
             graphical_palette,
             #[cfg(feature = "terminal-graphics")]
             graphical_selection,
+            #[cfg(feature = "terminal-graphics")]
+            graphical_chrome,
             #[cfg(feature = "terminal-graphics")]
             graphical_core,
             #[cfg(feature = "terminal-graphics")]
@@ -409,6 +428,14 @@ pub const EXTRA_THEMES: &[starcore::theme::Builtin] = &[
     starcore::theme::Builtin {
         id: "windows-311",
         toml: include_str!("../../themes/windows-311.toml"),
+    },
+    starcore::theme::Builtin {
+        id: "os2-warp",
+        toml: include_str!("../../themes/os2-warp.toml"),
+    },
+    starcore::theme::Builtin {
+        id: "nextstep",
+        toml: include_str!("../../themes/nextstep.toml"),
     },
 ];
 static THEMES: std::sync::LazyLock<Vec<starcore::theme::Builtin>> =

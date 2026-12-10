@@ -1,0 +1,554 @@
+//! Period desktop chrome for graphical mode: OS/2 Warp 4 and NeXTSTEP.
+//!
+//! A theme opts in with `[graphical] chrome = "warp"` or `"nextstep"`. Both
+//! share one layout -- a menu bar, a toolbar with the path in a sunken field,
+//! a column list with raised headers and a status bar of sunken fields -- and
+//! differ in their bevels, selection and scroller, which is what this module
+//! holds. Everything is drawn in physical pixels with the bundled sans face.
+use super::rack::{hex, Colors};
+use starcore::native_surface::{PixelRect as R, Primitive, Surface};
+use starcore::theme::color::Rgb;
+
+/// Which desktop a theme's `[graphical] chrome` key names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Chrome {
+    Warp,
+    Nextstep,
+}
+
+/// Body text, in physical pixels.
+pub const FONT: u16 = 13;
+/// Secondary lines: a workspace's path under its name.
+pub const SMALL: u16 = 12;
+/// The menu bar's height. The sidebar and the file pane both draw a piece of
+/// it, so its groove has to land on the same pixel row in each.
+pub const MENU: u16 = 24;
+/// The workspace column's width, and the strip of window face between it and
+/// the panes. The column's surface covers both, so the menu bar's groove runs
+/// unbroken into the file pane.
+pub const SIDEBAR: u16 = 180;
+pub const GUTTER: u16 = 6;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Desk {
+    pub chrome: Chrome,
+    /// Window and control face.
+    pub face: Rgb,
+    pub light: Rgb,
+    pub shadow: Rgb,
+    pub dark: Rgb,
+    pub ink: Rgb,
+    pub dim: Rgb,
+    /// Text wells: the path field, a preview.
+    pub field: Rgb,
+    /// The file and workspace lists.
+    pub list: Rgb,
+    pub select: Rgb,
+    pub select_ink: Rgb,
+    /// A focused pane's title strip.
+    pub title: Rgb,
+    pub title_ink: Rgb,
+    pub folder: Rgb,
+    /// The scroller's trough, standing in for the era's dither.
+    pub trough: Rgb,
+}
+
+impl Desk {
+    pub fn new(chrome: Chrome, p: &Colors) -> Self {
+        let contrast =
+            |c: Rgb| c.best_contrast_against(&[starcore::theme::WHITE, starcore::theme::BLACK]);
+        let white = Rgb::new(255, 255, 255);
+        let black = Rgb::new(0, 0, 0);
+        match chrome {
+            Chrome::Warp => {
+                let select = p.selection.unwrap_or(Rgb::new(0, 0, 128));
+                Self {
+                    chrome,
+                    face: p.frame,
+                    light: white,
+                    shadow: Rgb::new(128, 128, 128),
+                    dark: Rgb::new(64, 64, 64),
+                    ink: p.foreground,
+                    dim: p.muted,
+                    field: p.inset,
+                    list: p.inset,
+                    select,
+                    select_ink: contrast(select),
+                    title: select,
+                    title_ink: contrast(select),
+                    folder: Rgb::new(232, 200, 74),
+                    trough: p.frame.mix(white, 0.5),
+                }
+            }
+            Chrome::Nextstep => {
+                let select = p.selection.unwrap_or(white);
+                Self {
+                    chrome,
+                    face: p.frame,
+                    light: white,
+                    shadow: Rgb::new(85, 85, 85),
+                    dark: black,
+                    ink: p.foreground,
+                    dim: p.muted,
+                    field: p.inset,
+                    // A browser column is the window's own grey; the white
+                    // belongs to the selection.
+                    list: p.frame,
+                    select,
+                    select_ink: contrast(select),
+                    title: black,
+                    title_ink: white,
+                    folder: Rgb::new(196, 184, 150),
+                    trough: p.frame.mix(Rgb::new(85, 85, 85), 0.5),
+                }
+            }
+        }
+    }
+
+    fn next(&self) -> bool {
+        self.chrome == Chrome::Nextstep
+    }
+
+    /// The scroller sits on the left of a NeXTSTEP list.
+    pub fn scroller_left(&self) -> bool {
+        self.next()
+    }
+
+    /// How many pixels a bevel takes from each edge.
+    pub fn edge(&self) -> u16 {
+        if self.next() {
+            2
+        } else {
+            1
+        }
+    }
+
+    fn frame(&self, s: &mut Surface, r: R, top: Rgb, bottom: Rgb) {
+        if r.width < 2 || r.height < 2 {
+            return;
+        }
+        s.fill(R::new(r.x, r.y, r.width, 1), &hex(top), 0);
+        s.fill(R::new(r.x, r.y, 1, r.height), &hex(top), 0);
+        s.fill(R::new(r.x, r.y + r.height - 1, r.width, 1), &hex(bottom), 0);
+        s.fill(R::new(r.x + r.width - 1, r.y, 1, r.height), &hex(bottom), 0);
+    }
+
+    /// A raised face: lit from the top left.
+    pub fn raise(&self, s: &mut Surface, r: R) {
+        self.raise_on(s, r, self.face);
+    }
+
+    pub fn raise_on(&self, s: &mut Surface, r: R, face: Rgb) {
+        if r.width < 4 || r.height < 4 {
+            return;
+        }
+        s.fill(r, &hex(face), 0);
+        if self.next() {
+            self.frame(s, r, self.light, self.dark);
+            // The inner shadow leaves the lit corner pixels alone.
+            let i = inset(r, 1);
+            s.fill(
+                R::new(i.x, i.y + i.height - 1, i.width, 1),
+                &hex(self.shadow),
+                0,
+            );
+            s.fill(
+                R::new(i.x + i.width - 1, i.y, 1, i.height),
+                &hex(self.shadow),
+                0,
+            );
+        } else {
+            self.frame(s, r, self.light, self.shadow);
+        }
+    }
+
+    /// A sunken well filled with `fill`.
+    pub fn sink(&self, s: &mut Surface, r: R, fill: Rgb) {
+        if r.width < 4 || r.height < 4 {
+            return;
+        }
+        s.fill(r, &hex(fill), 0);
+        self.frame(s, r, self.shadow, self.light);
+        if self.next() {
+            let i = inset(r, 1);
+            s.fill(R::new(i.x, i.y, i.width, 1), &hex(self.dark), 0);
+            s.fill(R::new(i.x, i.y, 1, i.height), &hex(self.dark), 0);
+        }
+    }
+
+    /// A horizontal groove two pixels tall.
+    pub fn groove(&self, s: &mut Surface, x: u16, y: u16, width: u16) {
+        if width == 0 || y + 2 > s.height {
+            return;
+        }
+        s.fill(R::new(x, y, width, 1), &hex(self.shadow), 0);
+        s.fill(R::new(x, y + 1, width, 1), &hex(self.light), 0);
+    }
+
+    /// A push button. Warp buttons carry a dark outer shadow and darken when
+    /// held; NeXTSTEP buttons turn white.
+    pub fn button(&self, s: &mut Surface, r: R, text: &str, pressed: bool) {
+        if r.width < 6 || r.height < 6 {
+            return;
+        }
+        let face = self.button_face(s, r, pressed);
+        let nudge = u16::from(pressed);
+        label_centered(
+            s,
+            R::new(
+                face.x + nudge,
+                face.y + nudge,
+                face.width.saturating_sub(nudge),
+                face.height.saturating_sub(nudge),
+            ),
+            text,
+            self.ink,
+            FONT,
+            false,
+        );
+    }
+
+    /// The face alone, for a button that carries a drawing. Returns the area
+    /// inside its bevel.
+    pub fn button_face(&self, s: &mut Surface, r: R, pressed: bool) -> R {
+        if self.next() {
+            if pressed {
+                self.sink(s, r, self.light);
+            } else {
+                self.raise(s, r);
+            }
+            return inset(r, 2);
+        }
+        // The dark line outside the lower right edge is part of the button.
+        let body = R::new(r.x, r.y, r.width - 1, r.height - 1);
+        s.fill(
+            R::new(r.x + 1, r.y + 1, r.width - 1, r.height - 1),
+            &hex(self.dark),
+            0,
+        );
+        if pressed {
+            s.fill(body, &hex(self.face.mix(Rgb::new(0, 0, 0), 0.1)), 0);
+            self.frame(s, body, self.shadow, self.light);
+        } else {
+            self.raise(s, body);
+        }
+        inset(body, 1)
+    }
+
+    /// A pane's title strip. A focused pane takes the active title colour.
+    pub fn strip(&self, s: &mut Surface, r: R, title: &str, focused: bool, reserve: u16) {
+        if r.width < 8 || r.height < 8 {
+            return;
+        }
+        let ink = if focused {
+            self.raise_on(s, r, self.title);
+            self.title_ink
+        } else {
+            self.raise(s, r);
+            self.ink
+        };
+        label(
+            s,
+            R::new(r.x + 8, r.y, r.width.saturating_sub(16 + reserve), r.height),
+            title,
+            ink,
+            FONT,
+            true,
+        );
+    }
+
+    /// A small square button holding a cross.
+    pub fn close(&self, s: &mut Surface, r: R) {
+        let face = self.button_face(s, r, false);
+        let side = face.width.min(face.height).saturating_sub(4).min(8);
+        if side < 3 {
+            return;
+        }
+        let x = face.x + (face.width - side) / 2;
+        let y = face.y + (face.height - side) / 2;
+        for points in [
+            vec![[0, 0], [side - 1, side - 1]],
+            vec![[side - 1, 0], [0, side - 1]],
+        ] {
+            s.nodes.push(Primitive::Path {
+                rect: R::new(x, y, side, side),
+                points,
+                color: hex(self.ink),
+                width: 2,
+            });
+        }
+    }
+
+    /// A folder, sixteen by fourteen.
+    pub fn folder(&self, s: &mut Surface, x: u16, y: u16) {
+        if x + 16 > s.width || y + 14 > s.height {
+            return;
+        }
+        s.fill(R::new(x + 1, y + 3, 5, 2), &hex(self.folder), 0);
+        s.fill(R::new(x + 1, y + 5, 14, 8), &hex(self.folder), 0);
+        s.nodes.push(Primitive::Path {
+            rect: R::new(x, y, 16, 14),
+            points: vec![[0, 2], [5, 2], [7, 4], [15, 4], [15, 13], [0, 13], [0, 2]],
+            color: hex(Rgb::new(0, 0, 0)),
+            width: 1,
+        });
+    }
+
+    /// A sheet of paper with a folded corner, sixteen by fourteen.
+    pub fn document(&self, s: &mut Surface, x: u16, y: u16) {
+        if x + 16 > s.width || y + 14 > s.height {
+            return;
+        }
+        s.fill(
+            R::new(x + 4, y + 1, 8, 12),
+            &hex(Rgb::new(255, 255, 255)),
+            0,
+        );
+        for points in [
+            vec![[3, 0], [9, 0], [12, 3], [12, 13], [3, 13], [3, 0]],
+            vec![[9, 0], [9, 3], [12, 3]],
+        ] {
+            s.nodes.push(Primitive::Path {
+                rect: R::new(x, y, 16, 14),
+                points,
+                color: hex(Rgb::new(0, 0, 0)),
+                width: 1,
+            });
+        }
+    }
+
+    /// A scroller's arrow button.
+    pub fn arrow(&self, s: &mut Surface, r: R, up: bool) {
+        let face = self.button_face(s, r, false);
+        triangle(s, face, up, self.ink);
+    }
+
+    /// A scroller's trough.
+    pub fn trough(&self, s: &mut Surface, r: R) {
+        s.fill(r, &hex(self.trough), 0);
+    }
+
+    /// A scroller's knob. NeXTSTEP's carries a dimple.
+    pub fn knob(&self, s: &mut Surface, r: R) {
+        self.raise(s, r);
+        if self.next() && r.width >= 12 && r.height >= 12 {
+            let x = r.x + r.width / 2 - 3;
+            let y = r.y + r.height / 2 - 3;
+            s.fill(R::new(x, y, 6, 6), &hex(self.shadow), 3);
+            s.fill(R::new(x + 1, y + 1, 5, 5), &hex(self.light), 3);
+            s.fill(R::new(x + 1, y + 1, 4, 4), &hex(self.face), 2);
+        }
+    }
+
+    /// A menu word, its mnemonic underlined when `mnemonic` gives the letter's
+    /// index. Returns the word's width, or zero when it does not fit.
+    pub fn menu_word(
+        &self,
+        s: &mut Surface,
+        at: (u16, u16),
+        height: u16,
+        word: &str,
+        mnemonic: Option<u16>,
+        ink: Rgb,
+    ) -> u16 {
+        let (x, y) = at;
+        let w = width(word, FONT, false);
+        if x + w + 2 > s.width || y + height > s.height {
+            return 0;
+        }
+        label(s, R::new(x, y, w + 2, height), word, ink, FONT, false);
+        let Some(index) = mnemonic.map(usize::from) else {
+            return w;
+        };
+        let before: String = word.chars().take(index).collect();
+        let Some(letter) = word.chars().nth(index) else {
+            return w;
+        };
+        let start = x + width(&before, FONT, false).saturating_sub(u16::from(index > 0));
+        let baseline = y + height / 2 + FONT / 2 + 1;
+        if baseline < s.height {
+            s.fill(
+                R::new(start, baseline, advance(letter, FONT, false), 1),
+                &hex(ink),
+                0,
+            );
+        }
+        w
+    }
+}
+
+pub fn inset(r: R, by: u16) -> R {
+    R::new(
+        r.x + by,
+        r.y + by,
+        r.width.saturating_sub(by * 2),
+        r.height.saturating_sub(by * 2),
+    )
+}
+
+/// A solid triangle built from pixel rows, centred in `r`.
+fn triangle(s: &mut Surface, r: R, up: bool, color: Rgb) {
+    let rows = 4u16.min(r.height).min(r.width / 2);
+    if rows == 0 {
+        return;
+    }
+    let cx = r.x + r.width / 2;
+    let top = r.y + (r.height - rows) / 2;
+    for i in 0..rows {
+        let half = if up { i + 1 } else { rows - i };
+        s.fill(R::new(cx - half, top + i, half * 2, 1), &hex(color), 0);
+    }
+}
+
+/// Proportional text, left aligned and vertically centred in `rect`.
+pub fn label(s: &mut Surface, rect: R, text: impl Into<String>, color: Rgb, size: u16, bold: bool) {
+    if rect.width == 0 || rect.height == 0 {
+        return;
+    }
+    s.nodes.push(Primitive::Text {
+        rect,
+        text: text.into(),
+        color: hex(color),
+        size,
+        bold,
+        mono: false,
+    });
+}
+
+pub fn label_centered(
+    s: &mut Surface,
+    rect: R,
+    text: impl Into<String>,
+    color: Rgb,
+    size: u16,
+    bold: bool,
+) {
+    if rect.width == 0 || rect.height == 0 {
+        return;
+    }
+    let node = s.nodes.len() as u16;
+    label(s, rect, text, color, size, bold);
+    s.centered_text.push(node);
+}
+
+pub fn label_right(
+    s: &mut Surface,
+    rect: R,
+    text: impl Into<String>,
+    color: Rgb,
+    size: u16,
+    bold: bool,
+) {
+    if rect.width == 0 || rect.height == 0 {
+        return;
+    }
+    let node = s.nodes.len() as u16;
+    label(s, rect, text, color, size, bold);
+    s.right_aligned_text.push(node);
+}
+
+/// One glyph's advance in the bundled sans face, in pixels at `size`.
+///
+/// The frontend shapes the text; the controller only needs widths to lay
+/// words side by side and to underline a mnemonic. These are the Helvetica
+/// metrics Liberation Sans was drawn to match.
+fn units(c: char) -> u32 {
+    match c {
+        ' ' | '!' | ',' | '.' | '/' | ':' | ';' | 'I' | '[' | '\\' | ']' | 'f' | 't' => 278,
+        '"' => 355,
+        '\'' => 191,
+        '(' | ')' | '-' | '`' | 'r' | '{' | '}' => 333,
+        '*' => 389,
+        '+' | '<' | '=' | '>' | '~' => 584,
+        '%' => 889,
+        '@' => 1015,
+        '^' => 469,
+        '|' => 260,
+        'C' | 'D' | 'H' | 'N' | 'R' | 'U' | 'w' => 722,
+        'G' | 'O' | 'Q' => 778,
+        'F' | 'T' | 'Z' => 611,
+        'J' | 'c' | 'k' | 's' | 'v' | 'x' | 'y' | 'z' => 500,
+        'M' | 'm' => 833,
+        'W' => 944,
+        'i' | 'j' | 'l' => 222,
+        'A' | 'B' | 'E' | 'K' | 'P' | 'S' | 'V' | 'X' | 'Y' | '&' => 667,
+        '…' => 1000,
+        c if c.is_ascii() => 556,
+        // Anything wider than Latin is rare in a label; err on the wide side.
+        _ => 1000,
+    }
+}
+
+fn advance(c: char, size: u16, bold: bool) -> u16 {
+    let units = units(c) * if bold { 107 } else { 100 } / 100;
+    ((units * u32::from(size) + 500) / 1000) as u16
+}
+
+/// A label's width in pixels, rounded up.
+pub fn width(text: &str, size: u16, bold: bool) -> u16 {
+    let units: u32 = text
+        .chars()
+        .map(|c| units(c) * if bold { 107 } else { 100 } / 100)
+        .sum();
+    (units * u32::from(size))
+        .div_ceil(1000)
+        .min(u32::from(u16::MAX)) as u16
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn desk(chrome: Chrome) -> Desk {
+        let theme = crate::ui::theme::tests_support::theme(match chrome {
+            Chrome::Warp => "os2-warp",
+            Chrome::Nextstep => "nextstep",
+        });
+        theme.rack.desk().expect("a desktop theme")
+    }
+
+    #[test]
+    fn every_control_stays_inside_its_surface() {
+        for chrome in [Chrome::Warp, Chrome::Nextstep] {
+            let d = desk(chrome);
+            let mut s = Surface::new(200, 120, hex(d.face)).with_bundled_ui_text();
+            d.raise(&mut s, R::new(0, 0, 200, 24));
+            d.sink(&mut s, R::new(4, 30, 192, 60), d.field);
+            d.button(&mut s, R::new(4, 94, 60, 22), "Yank", false);
+            d.button(&mut s, R::new(70, 94, 60, 22), "Hidden", true);
+            d.strip(&mut s, R::new(0, 0, 200, 22), "Preview", true, 20);
+            d.close(&mut s, R::new(180, 3, 16, 16));
+            d.folder(&mut s, 8, 34);
+            d.document(&mut s, 8, 54);
+            d.arrow(&mut s, R::new(179, 31, 17, 17), true);
+            d.trough(&mut s, R::new(179, 48, 17, 24));
+            d.knob(&mut s, R::new(179, 48, 17, 20));
+            d.groove(&mut s, 0, 22, 200);
+            assert!(d.menu_word(&mut s, (8, 0), 22, "Places", Some(4), d.ink) > 0);
+            s.validate().unwrap();
+        }
+    }
+
+    #[test]
+    fn the_two_desktops_differ_where_their_originals_did() {
+        let warp = desk(Chrome::Warp);
+        let next = desk(Chrome::Nextstep);
+        assert_eq!(warp.select, Rgb::new(0, 0, 128));
+        assert_eq!(warp.select_ink, Rgb::new(255, 255, 255));
+        assert!(!warp.scroller_left());
+        // A NeXTSTEP browser selects in white on the window's grey.
+        assert_eq!(next.select, Rgb::new(255, 255, 255));
+        assert_eq!(next.list, next.face);
+        assert_eq!(next.title, Rgb::new(0, 0, 0));
+        assert!(next.scroller_left());
+    }
+
+    #[test]
+    fn widths_follow_the_sans_metrics() {
+        assert_eq!(width("", FONT, false), 0);
+        // "Places": 667 + 222 + 556 + 500 + 556 + 500 units at 13 pixels.
+        assert_eq!(width("Places", FONT, false), 40);
+        assert!(width("Places", FONT, true) > width("Places", FONT, false));
+    }
+}

@@ -1,7 +1,11 @@
 //! Native rack contents, painted from the controller's cached views.
 use super::*;
 use crate::ui::rack::{self, Colors};
-use starcore::native_surface::{PixelRect as R, Surface};
+use starcore::native_surface::{PixelRect as R, Primitive, Surface};
+
+#[path = "desk_scene.rs"]
+mod desk_scene;
+pub(super) use desk_scene::{scroller as desk_scroller, tree as desk_tree};
 
 #[derive(Clone, Copy)]
 pub(super) enum RackHit {
@@ -41,6 +45,8 @@ struct Canvas<'a> {
     placement: Option<starcore::terminal_graphics::placement::Placement>,
     target: R,
     hits: Vec<(Rect, RackHit)>,
+    /// Set when the theme draws a period desktop instead of the rack.
+    desk: Option<crate::ui::desk::Desk>,
 }
 impl<'a> Canvas<'a> {
     fn new(
@@ -59,8 +65,14 @@ impl<'a> Canvas<'a> {
             })
             .cloned();
         let target = pixel_bounds(rect, cell, placements);
-        let surface = colors.browser_panel(target.width.max(1), target.height.max(1), "");
+        let desk = colors.desk();
+        let surface = match &desk {
+            Some(d) => Surface::new(target.width.max(1), target.height.max(1), rack::hex(d.face))
+                .with_bundled_ui_text(),
+            None => colors.browser_panel(target.width.max(1), target.height.max(1), ""),
+        };
         Self {
+            desk,
             rect,
             cell,
             colors,
@@ -102,6 +114,24 @@ impl<'a> Canvas<'a> {
         self.surface.fill(self.pixels(r), &rack::hex(color), 0);
     }
     fn text(&mut self, r: Rect, text: impl Into<String>, accent: bool, small: bool) {
+        if let Some(d) = self.desk {
+            let mut pixels = self.pixels(r);
+            pixels.x += 6;
+            pixels.width = pixels.width.saturating_sub(12);
+            crate::ui::desk::label(
+                &mut self.surface,
+                pixels,
+                text,
+                if accent { d.ink } else { d.dim },
+                if small {
+                    crate::ui::desk::SMALL
+                } else {
+                    crate::ui::desk::FONT
+                },
+                false,
+            );
+            return;
+        }
         let color = if accent {
             self.colors.accent
         } else {
@@ -170,6 +200,11 @@ impl<'a> Canvas<'a> {
         }
     }
     fn well(&mut self, r: Rect) {
+        if let Some(d) = self.desk {
+            let pixels = self.pixels(r);
+            d.sink(&mut self.surface, pixels, d.field);
+            return;
+        }
         self.surface
             .fill(self.pixels(r), &rack::hex(self.colors.inset), 0);
     }
@@ -179,6 +214,11 @@ impl<'a> Canvas<'a> {
         px.y += 2;
         px.width = px.width.saturating_sub(4);
         px.height = px.height.saturating_sub(4);
+        if let Some(d) = self.desk {
+            d.button(&mut self.surface, px, label, pressed);
+            self.hits.push((r, hit));
+            return;
+        }
         self.colors
             .control(&mut self.surface, px, label, "fold-control", pressed);
         self.hits.push((r, hit));
@@ -214,6 +254,14 @@ impl<'a> Canvas<'a> {
         self.hits.push((r, hit));
     }
     fn title(&mut self, label: &str) {
+        self.title_for(label, false);
+    }
+    fn title_for(&mut self, label: &str, focused: bool) {
+        if let Some(d) = self.desk {
+            let strip = self.strip_rect();
+            d.strip(&mut self.surface, strip, label, focused, 0);
+            return;
+        }
         self.surface = self
             .colors
             .browser_panel(self.target.width, self.target.height, label);
@@ -256,8 +304,15 @@ pub(super) fn pane(
     colors: &Colors,
     cell: (u16, u16),
     hotkeys: bool,
+    focused: bool,
+    plain: &str,
 ) -> Component {
     use starcore::chrome::header::{self, Word as _};
+    if let Some(d) = colors.desk() {
+        return desk_scene::pane(
+            scene, rect, title, words, colors, cell, hotkeys, focused, plain, d,
+        );
+    }
     let mut c = Canvas::new(rect, cell, colors, &scene.placements);
     c.title(title);
     if rect.width > 2 && rect.height > 3 {
@@ -704,6 +759,9 @@ impl App {
 
     /// A single header-height strip, sharing the pane title palette and font.
     pub(super) fn footer_scene(&mut self, scene: &mut Scene, regions: &Regions, cell: (u16, u16)) {
+        if let Some(d) = self.theme.rack.desk() {
+            return self.desk_footer(scene, regions, cell, d);
+        }
         let p = &self.theme.rack;
         let area = regions.status;
         let mut c = Canvas::new(area, cell, p, &scene.placements);
@@ -797,7 +855,16 @@ impl App {
         let p = &palette;
         let mut hits = vec![];
         let mut breadcrumb_hits = Vec::new();
-        for pane in 0..if self.commander { 2 } else { 1 } {
+        let desk = palette.desk();
+        if let Some(d) = desk {
+            self.desk_files(scene, regions, cell, d, &mut hits, &mut breadcrumb_hits);
+        }
+        let panes = match (desk, self.commander) {
+            (Some(_), _) => 0,
+            (None, true) => 2,
+            (None, false) => 1,
+        };
+        for pane in 0..panes {
             let rect = if self.commander {
                 pane_rect(stack, pane)
             } else {
@@ -1135,7 +1202,10 @@ impl App {
         }
         let p = &self.theme.rack;
         let mut c = Canvas::new(area, cell, p, &scene.placements);
-        c.title("Operations");
+        c.title_for(
+            "Operations",
+            self.layout.focus() == ModuleId::Operations,
+        );
         let view = self.operations_view();
         let (fraction, estimate) = {
             let state = self.core.state();
@@ -1289,7 +1359,14 @@ impl App {
         };
         let p = &self.theme.rack;
         let mut c = Canvas::new(area, cell, p, &scene.placements);
-        c.title("INSPECTION / SELECTED FILE");
+        c.title_for(
+            if c.desk.is_some() {
+                "Inspection"
+            } else {
+                "INSPECTION / SELECTED FILE"
+            },
+            self.layout.focus() == ModuleId::Preview,
+        );
         let art = image_rect(area);
         c.well(art);
         let info = Rect::new(

@@ -3970,7 +3970,10 @@ impl App {
             return;
         };
         let _rack =
-            panels::stack::rack_scope(self.layout.native_rack && layout::rack_browser(&regions));
+            panels::stack::rack_scope(
+                self.layout.native_rack && layout::rack_browser(&regions),
+                self.theme.desktop_chrome(),
+            );
 
         #[cfg(feature = "terminal-graphics")]
         let is_pixel_frontend = self
