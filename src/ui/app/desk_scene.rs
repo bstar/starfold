@@ -19,6 +19,9 @@ const BUTTON: u16 = 22;
 
 /// A pane's title strip, however tall its row is.
 const STRIP: u16 = 24;
+/// The footer field that holds the renderer's GPU/CPU badge: the badge and the
+/// 10 px STAR/CORE leaves on its right, with as much on its left.
+const BADGE: u16 = 62;
 
 /// A file list's row height in a preview tree, which has no cells to follow.
 const TREE_ROW: u16 = 20;
@@ -1203,8 +1206,22 @@ impl App {
         let span = |tail: &[(String, Option<RackHit>)]| -> u16 {
             tail.iter().map(|(text, _)| wide(text) + 3).sum()
         };
-        // The last field ends a margin short of the window's edge.
-        let end = width.saturating_sub(PAD - 3);
+        // The last field ends a margin short of the window's edge. It is the
+        // renderer's: STAR/CORE seats its GPU/CPU badge in it instead of
+        // painting the badge over the corner of whatever field is there.
+        let edge = width.saturating_sub(PAD - 3);
+        let badge = R::new(edge.saturating_sub(BADGE + 3), y, BADGE, tall);
+        let seated = tall >= 18 && x + 160 + BADGE + 3 <= edge;
+        let end = if seated { badge.x } else { edge };
+        if seated {
+            d.sink(&mut c.surface, badge, d.face);
+            scene.indicator = Some(starcore::native_surface::PixelRect {
+                x: c.target.x + badge.x,
+                y: c.target.y + badge.y,
+                width: badge.width,
+                height: badge.height,
+            });
+        }
         while !tail.is_empty() && x + 160 + span(&tail) > end {
             tail.pop();
         }
