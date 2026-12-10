@@ -695,9 +695,12 @@ impl App {
                 x += wide(text) + SPACE;
             }
             d.sink(&mut c.surface, field, d.field);
+            // The well's light lower edge runs into its white fill, so the
+            // white reads a pixel deeper than the frame: the text box starts a
+            // pixel lower to sit in the middle of what is seen.
             let inner = R::new(
                 field.x + PAD - 2,
-                field.y + 1,
+                field.y + 2,
                 field.width.saturating_sub(PAD * 2 - 4),
                 field.height.saturating_sub(2),
             );
