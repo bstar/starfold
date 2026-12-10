@@ -206,7 +206,7 @@ fn pixel_placements(
     let mut player = None;
     if regions.audio_active {
         if let Some(index) = sources.iter().position(|r| *r == preview) {
-            let body = audio_body(preview);
+            let body = audio_body_with(preview, desk);
             if preview.height >= 6 && body.height > 0 {
                 // AMP's full player is 230 logical pixels tall (460 at 2x).
                 // Logical terminal rows are not physical rack rows: reserving
@@ -572,7 +572,7 @@ impl App {
         let Some(regions) = self.layout.last.as_ref() else {
             return false;
         };
-        let body = audio_body(regions.rect_of(ModuleId::Preview));
+        let body = self.audio_body(regions.rect_of(ModuleId::Preview));
         let Some(placement) = state.placements.iter().find(|p| p.source == body.into()) else {
             return false;
         };
@@ -2182,7 +2182,7 @@ impl App {
         if self.audio_graphics_config().is_some() {
             if let Some(frame) = &self.audio_frame {
                 use std::hash::{Hash, Hasher};
-                let body = audio_body(regions.rect_of(ModuleId::Preview));
+                let body = self.audio_body(regions.rect_of(ModuleId::Preview));
                 if let Some(surface) = &frame.surface {
                     scene.components.push(Component::Surface {
                         rect: body.into(),
@@ -2401,7 +2401,7 @@ impl App {
         self.movie_loading_scene(&mut scene, &regions);
         let audio_placement = self.audio_frame.as_ref().and_then(|frame| {
             let surface = frame.surface.as_ref()?;
-            let body = audio_body(regions.rect_of(ModuleId::Preview));
+            let body = self.audio_body(regions.rect_of(ModuleId::Preview));
             let mut target = self.native_audio_target(body)?;
             if !self.audio_here()
                 || !self.layout.preview_open

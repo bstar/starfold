@@ -1124,3 +1124,14 @@ fn installed_amp_renders_full_artwork_in_native_preview() {
     }
     app.stop_audio();
 }
+
+#[test]
+fn a_headless_player_takes_the_header_row() {
+    let area = Rect::new(10, 5, 120, 18);
+    let framed = audio_body_with(area, false);
+    let headless = audio_body_with(area, true);
+    assert_eq!(headless.y, area.y + 1, "starts just inside the frame");
+    assert!(headless.y < framed.y);
+    assert_eq!(headless.bottom(), framed.bottom());
+    assert_eq!((headless.x, headless.width), (framed.x, framed.width));
+}

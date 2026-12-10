@@ -196,20 +196,29 @@ pub(super) fn pane(
     let (width, height) = (c.surface.width, c.surface.height);
     let (left, right) = c.sides();
     let strip = c.strip_rect();
-    let slots = header::slots(rect, words);
+    // AMP paints its own cabinet, header and all; it stands on the window
+    // face with no strip of ours above it.
+    let player = title.starts_with("STAR/AMP");
+    let slots = if player {
+        Vec::new()
+    } else {
+        header::slots(rect, words)
+    };
     let first = slots
         .iter()
         .map(|(_, slot)| c.pixels(*slot).x)
         .min()
         .unwrap_or(strip.x + strip.width);
     let reserve = (strip.x + strip.width).saturating_sub(first.saturating_sub(SPACE + 4));
-    d.strip(
-        &mut c.surface,
-        strip,
-        &window_title(title),
-        focused,
-        reserve,
-    );
+    if !player {
+        d.strip(
+            &mut c.surface,
+            strip,
+            &window_title(title),
+            focused,
+            reserve,
+        );
+    }
     // A strip's words are small buttons on it, as a window's own are.
     let tall = strip.height.saturating_sub(6).max(8);
     let top = strip.y + (strip.height - tall) / 2;
@@ -254,8 +263,6 @@ pub(super) fn pane(
             limit = x;
         }
     }
-    // AMP paints its own cabinet; it stands on the window face, not in a well.
-    let player = title.starts_with("STAR/AMP");
     if rect.width > 4 && rect.height > 4 && !player {
         let (top, _) = c.band(rect.y + 3);
         let well = R::new(

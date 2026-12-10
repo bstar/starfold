@@ -515,6 +515,24 @@ impl App {
         self.repaint = true;
     }
 
+    /// Where the player goes in the preview pane.
+    fn audio_body(&self, area: Rect) -> Rect {
+        audio_body_with(area, self.audio_headless())
+    }
+
+    /// Whether the player fills the preview pane with no header above it: the
+    /// desk chrome, drawn in pixels, where AMP's deck is its own cabinet.
+    fn audio_headless(&self) -> bool {
+        #[cfg(feature = "terminal-graphics")]
+        return self.theme.desktop_chrome()
+            && self
+                .graphical
+                .as_ref()
+                .is_some_and(|s| s.uses_pixel_layout());
+        #[cfg(not(feature = "terminal-graphics"))]
+        false
+    }
+
     fn audio_presentation_for(&self, body: Rect) -> Presentation {
         #[cfg(feature = "terminal-graphics")]
         let native = self
@@ -638,7 +656,7 @@ impl App {
         #[cfg(feature = "terminal-graphics")]
         if !self.audio.native_pixels_available() {
             if let Some((body, target)) = self.layout.last.as_ref().and_then(|r| {
-                let body = audio_body(r.rect_of(ModuleId::Preview));
+                let body = self.audio_body(r.rect_of(ModuleId::Preview));
                 self.native_audio_target(body).map(|target| (body, target))
             }) {
                 cell_width = (target.width / body.width.max(1)).clamp(1, 64);
@@ -872,7 +890,7 @@ impl App {
                 words: &words,
             },
         );
-        let body = audio_body(area);
+        let body = self.audio_body(area);
         let mut presentation = self.audio_presentation_for(body);
         if self.audio_presentation.as_ref() != Some(&presentation) {
             self.audio_generation = self.audio_generation.wrapping_add(1);
@@ -3267,7 +3285,7 @@ impl App {
 
         if self.audio_here() && regions.hit(m.column, m.row) == Some(ModuleId::Preview) {
             let rect = regions.rect_of(ModuleId::Preview);
-            let body = audio_body(rect);
+            let body = self.audio_body(rect);
             if m.column >= body.x
                 && m.column < body.right()
                 && m.row >= body.y
@@ -4489,9 +4507,24 @@ fn transport_cell_size(graphics: &mut Graphics) -> Option<(u16, u16)> {
     }
 }
 
-/// Keep the protocol's bounded canvas centered in unusually wide terminals.
+/// The player's area in a preview without the desk's header, as the
+/// default-theme tests see it.
+#[cfg(test)]
 fn audio_body(area: Rect) -> Rect {
+    audio_body_with(area, false)
+}
+
+/// Keep the protocol's bounded canvas centered in unusually wide terminals.
+///
+/// `headless` is the desk chrome in pixels, where AMP's deck is the whole
+/// pane: no title strip above it, so the player starts where one would.
+fn audio_body_with(area: Rect, headless: bool) -> Rect {
     let mut body = header::body(area);
+    if headless {
+        let top = area.y.saturating_add(1).min(body.y);
+        body.height += body.y - top;
+        body.y = top;
+    }
     let width = body.width.min(240);
     body.x += (body.width - width) / 2;
     body.width = width;
