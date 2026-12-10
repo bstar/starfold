@@ -410,6 +410,220 @@ impl Desk {
         }
     }
 
+    /// Redraw the embedded player's own chrome in this desktop's style. The
+    /// helper owns the geometry and the pointer targets, so every control
+    /// stays where it was; only the frames, faces and type change.
+    pub fn dress_player(&self, s: &mut Surface) {
+        const PAD: u16 = 12;
+        const TOP: u16 = 43;
+        let (w, h) = (s.width, s.height);
+        let within = |inner: &R, outer: &R| {
+            inner.x >= outer.x
+                && inner.y >= outer.y
+                && inner.x + inner.width <= outer.x + outer.width
+                && inner.y + inner.height <= outer.y + outer.height
+        };
+        let Some(old) = s.nodes.iter().find_map(|node| match node {
+            Primitive::Fill { rect, .. }
+                if rect.x == PAD && rect.y == TOP && rect.width + PAD * 2 == w =>
+            {
+                Some(*rect)
+            }
+            _ => None,
+        }) else {
+            return;
+        };
+        let buttons: Vec<(R, String)> = s
+            .hits
+            .iter()
+            .filter(|hit| {
+                matches!(
+                    hit.action.as_str(),
+                    "previous" | "play" | "stop" | "next" | "shuffle" | "repeat"
+                )
+            })
+            .map(|hit| (hit.rect, hit.action.clone()))
+            .collect();
+        let zone = |action: &str| {
+            s.hits
+                .iter()
+                .find(|hit| hit.action == action)
+                .map(|hit| hit.rect)
+        };
+        let (seek, volume) = (zone("seek"), zone("volume"));
+        // The pane's strip already names the player, so the display takes
+        // the helper's heading row and its contents settle in the middle.
+        let top = 8;
+        let lift = (TOP - top) / 2;
+        let display = R::new(old.x, top, old.width, old.y + old.height - top);
+        let rest = |rect: &R| {
+            buttons
+                .iter()
+                .find(|(b, _)| b.x == rect.x && b.y == rect.y && b.width == rect.width)
+                .is_some()
+        };
+        let idle = s.nodes.iter().find_map(|node| match node {
+            Primitive::Fill { rect, color, .. }
+                if buttons.iter().any(|(b, a)| a == "stop" && b == rect) =>
+            {
+                Some(color.clone())
+            }
+            _ => None,
+        });
+        let mut pressed = Vec::new();
+        let mut labels = Vec::new();
+        let mut kept = Vec::new();
+        let (mut groove, mut played, mut level) = (None, None, None);
+        let centred = std::mem::take(&mut s.centered_text);
+        let right = std::mem::take(&mut s.right_aligned_text);
+        for (index, mut node) in std::mem::take(&mut s.nodes).into_iter().enumerate() {
+            match &mut node {
+                Primitive::Border { .. } => continue,
+                Primitive::Fill {
+                    rect,
+                    color,
+                    radius,
+                } => {
+                    if rect.y + rect.height <= TOP - 3 || (rect.width == w && rect.height == h) {
+                        continue;
+                    }
+                    if *rect == old {
+                        continue;
+                    }
+                    if rest(rect) && buttons.iter().any(|(b, _)| b == rect) {
+                        if idle.as_ref().is_some_and(|idle| idle != color) {
+                            pressed.push(*rect);
+                        }
+                        continue;
+                    }
+                    let thin = rect.width == 1 || rect.height == 1;
+                    if thin
+                        && (buttons.iter().any(|(b, _)| within(rect, b))
+                            || [2, h.saturating_sub(3), old.y + 2, old.y + old.height - 3]
+                                .contains(&rect.y)
+                            || [2, w.saturating_sub(3), old.x + 2, old.x + old.width - 3]
+                                .contains(&rect.x))
+                    {
+                        continue;
+                    }
+                    *radius = 0;
+                    if within(rect, &old) {
+                        rect.y -= lift;
+                    } else if seek.is_some_and(|z| within(rect, &z)) {
+                        if groove.is_none() {
+                            groove = Some(*rect);
+                        } else {
+                            played = Some(*rect);
+                        }
+                    } else if volume.is_some_and(|z| within(rect, &z)) {
+                        level = Some(*rect);
+                    }
+                }
+                Primitive::Text {
+                    rect,
+                    text,
+                    mono,
+                    size,
+                    ..
+                } => {
+                    if rect.y + rect.height <= TOP - 3 {
+                        continue;
+                    }
+                    if let Some((b, _)) = buttons.iter().find(|(b, _)| within(rect, b)) {
+                        if !text.is_empty() {
+                            let mut words = text.to_lowercase().replace("rep ", "repeat ");
+                            if let Some(first) = words.get_mut(0..1) {
+                                first.make_ascii_uppercase();
+                            }
+                            labels.push((*b, words));
+                        }
+                        continue;
+                    }
+                    *mono = false;
+                    *size = (*size).min(FONT);
+                    if within(rect, &old) {
+                        rect.y -= lift;
+                    }
+                }
+                Primitive::Icon { rect, .. } => {
+                    if let Some((b, _)) = buttons.iter().find(|(b, _)| within(rect, b)) {
+                        let side = 17.min(b.width).min(b.height);
+                        let nudge = u16::from(pressed.contains(b));
+                        *rect = R::new(
+                            b.x + (b.width - side) / 2 + nudge,
+                            b.y + (b.height - side) / 2 + nudge,
+                            side,
+                            side,
+                        );
+                    }
+                }
+                _ => {}
+            }
+            kept.push((index as u16, node));
+        }
+        s.fill(R::new(0, 0, w, h), &hex(self.face), 0);
+        self.sink(s, display, self.field);
+        for (b, _) in &buttons {
+            self.button_face(s, *b, pressed.contains(b));
+        }
+        if let Some(g) = groove {
+            let around = R::new(
+                g.x.saturating_sub(1),
+                g.y.saturating_sub(1),
+                g.width + 2,
+                g.height + 2,
+            );
+            self.sink(s, around, self.trough);
+        }
+        // The helper's own groove would cover the trough just drawn.
+        let mut first = groove.is_some();
+        for (index, node) in kept {
+            if first {
+                if let Primitive::Fill { rect, .. } = &node {
+                    if Some(*rect) == groove {
+                        first = false;
+                        continue;
+                    }
+                }
+            }
+            let at = s.nodes.len() as u16;
+            if centred.contains(&index) {
+                s.centered_text.push(at);
+            }
+            if right.contains(&index) {
+                s.right_aligned_text.push(at);
+            }
+            s.nodes.push(node);
+        }
+        for (b, words) in labels {
+            let nudge = u16::from(pressed.contains(&b));
+            label_centered(
+                s,
+                R::new(b.x + nudge, b.y + nudge, b.width - 1, b.height - 1),
+                words,
+                self.ink,
+                FONT,
+                false,
+            );
+        }
+        // A slider carries a thumb where its filled part ends.
+        if let (Some(g), Some(p)) = (
+            groove,
+            played.or(groove.map(|g| R::new(g.x, g.y, 0, g.height))),
+        ) {
+            let x = (p.x + p.width)
+                .saturating_sub(5)
+                .clamp(g.x, (g.x + g.width).saturating_sub(10));
+            self.knob(s, R::new(x, g.y.saturating_sub(4), 10, g.height + 8));
+        }
+        if let (Some(z), Some(l)) = (volume, level) {
+            let x = (l.x + l.width)
+                .saturating_sub(5)
+                .clamp(z.x, (z.x + z.width).saturating_sub(10));
+            self.knob(s, R::new(x, l.y.saturating_sub(7), 10, 17));
+        }
+    }
+
     /// A scroller's arrow button.
     pub fn arrow(&self, s: &mut Surface, r: R, up: bool) {
         let face = self.button_face(s, r, false);

@@ -529,6 +529,16 @@ impl App {
         } else {
             (bg, inset_bg)
         };
+        let (fg, muted, accent) = (
+            rgb(self.theme.panel_fg),
+            rgb(self.theme.dim),
+            rgb(self.theme.accent),
+        );
+        #[cfg(feature = "terminal-graphics")]
+        let (bg, inset_bg, fg, muted, accent) = match self.theme.rack.desk().filter(|_| native) {
+            Some(d) => (rgb(d.face), Some(rgb(d.field)), rgb(d.ink), rgb(d.dim), rgb(d.title)),
+            None => (bg, inset_bg, fg, muted, accent),
+        };
         Presentation {
             generation: self.audio_generation,
             width: body.width,
@@ -554,9 +564,12 @@ impl App {
             native_skins: {
                 #[cfg(feature = "terminal-graphics")]
                 {
-                    self.graphical
-                        .as_ref()
-                        .is_some_and(|state| !state.cell_mode && state.skin_mode)
+                    // A desktop theme dresses the plain player itself.
+                    self.theme.rack.desk().is_none()
+                        && self
+                            .graphical
+                            .as_ref()
+                            .is_some_and(|state| !state.cell_mode && state.skin_mode)
                 }
                 #[cfg(not(feature = "terminal-graphics"))]
                 {
@@ -578,9 +591,9 @@ impl App {
             theme: audio_embed::Palette {
                 bg,
                 inset_bg,
-                fg: rgb(self.theme.panel_fg),
-                muted: rgb(self.theme.dim),
-                accent: rgb(self.theme.accent),
+                fg,
+                muted,
+                accent,
                 selected: rgb(self.theme.row_selected_bg),
                 border: rgb(self.theme.border),
                 error: rgb(self.theme.error),
@@ -755,8 +768,15 @@ impl App {
                 _ => {}
             }
         }
-        if let Some(frame) = self.audio.take_frame() {
+        if let Some(mut frame) = self.audio.take_frame() {
             if self.audio_path.is_some() && frame.generation == self.audio_generation {
+                // A desktop theme draws the player's chrome itself. Pointer
+                // targets stay the helper's, so this happens once on receipt.
+                if let (Some(d), Some(surface)) = (self.theme.rack.desk(), frame.surface.as_mut()) {
+                    let mut dressed = surface.clone().with_bundled_ui_text();
+                    d.dress_player(&mut dressed);
+                    *surface = dressed;
+                }
                 self.audio_frame = Some(frame);
             }
         }
