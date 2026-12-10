@@ -19,9 +19,15 @@ const BUTTON: u16 = 22;
 
 /// A pane's title strip, however tall its row is.
 const STRIP: u16 = 24;
-/// The footer field that holds the renderer's GPU/CPU badge: the badge and the
-/// 10 px STAR/CORE leaves on its right, with as much on its left.
-const BADGE: u16 = 62;
+/// The footer field that holds the renderer's GPU/CPU badge, filled with the
+/// badge's own colour so the two read as one dark well.
+const BADGE: u16 = 56;
+/// STAR/CORE's badge colour.
+const BADGE_FILL: starcore::theme::color::Rgb = starcore::theme::color::Rgb {
+    r: 0x20,
+    g: 0x24,
+    b: 0x2b,
+};
 
 /// A file list's row height in a preview tree, which has no cells to follow.
 const TREE_ROW: u16 = 20;
@@ -1214,11 +1220,13 @@ impl App {
         let seated = tall >= 18 && x + 160 + BADGE + 3 <= edge;
         let end = if seated { badge.x } else { edge };
         if seated {
-            d.sink(&mut c.surface, badge, d.face);
+            d.sink(&mut c.surface, badge, BADGE_FILL);
+            // The badge is drawn at the right of a 52 px slot; this one puts
+            // its dot and letters in the middle of the field.
             scene.indicator = Some(starcore::native_surface::PixelRect {
-                x: c.target.x + badge.x,
+                x: c.target.x + badge.x + 11,
                 y: c.target.y + badge.y,
-                width: badge.width,
+                width: 52,
                 height: badge.height,
             });
         }
