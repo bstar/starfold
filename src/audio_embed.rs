@@ -57,6 +57,9 @@ pub struct Presentation {
     pub pixel_size: Option<[u16; 2]>,
     pub native_surface: bool,
     pub native_skins: bool,
+    /// The desktop theme's chrome ("warp" or "nextstep"), which STAR/AMP
+    /// answers with its deck player in that desktop's greys.
+    pub chrome: Option<&'static str>,
     pub visible: bool,
 }
 
@@ -292,6 +295,8 @@ enum HostMessage<'a> {
         native_surface: bool,
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         native_skins: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        chrome: Option<&'a str>,
         #[serde(skip_serializing_if = "Option::is_none")]
         visible: Option<bool>,
     },
@@ -1094,6 +1099,9 @@ fn send_configure(player: &mut Running) -> Result<u64, String> {
             profile: player.player_styles.then_some("starfold"),
             native_surface: player.native_surface && p.native_surface,
             native_skins: player.native_skins && p.native_skins && p.native_surface,
+            chrome: p
+                .chrome
+                .filter(|_| player.native_surface && p.native_surface),
             visible: player.native_surface.then_some(p.visible),
         },
     )
@@ -1582,6 +1590,7 @@ mod tests {
             pixel_size: None,
             native_surface: false,
             native_skins: false,
+            chrome: None,
             visible: true,
         }
     }
@@ -1710,6 +1719,7 @@ mod tests {
             pixel_size: None,
             native_surface: false,
             native_skins: false,
+            chrome: None,
             visible: None,
             profile: None,
         })
@@ -1717,6 +1727,7 @@ mod tests {
         assert!(legacy.get("graphics").is_none());
         assert!(legacy.get("profile").is_none());
         assert!(legacy.get("native_skins").is_none());
+        assert!(legacy.get("chrome").is_none());
         let config = GraphicsConfig {
             cell_width: 8,
             cell_height: 16,
@@ -1732,12 +1743,14 @@ mod tests {
             profile: Some("starfold"),
             native_surface: true,
             native_skins: true,
+            chrome: Some("nextstep"),
             visible: None,
         })
         .unwrap();
         assert_eq!(extended["graphics"]["cell_width"], 8);
         assert_eq!(extended["profile"], "starfold");
         assert_eq!(extended["native_skins"], true);
+        assert_eq!(extended["chrome"], "nextstep");
     }
 
     proptest::proptest! {
@@ -1771,6 +1784,7 @@ mod tests {
             pixel_size: Some([937, 213]),
             native_surface: true,
             native_skins: true,
+            chrome: None,
             visible: Some(true),
             profile: None,
         })

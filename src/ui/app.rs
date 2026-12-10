@@ -576,6 +576,24 @@ impl App {
                     false
                 }
             },
+            chrome: {
+                #[cfg(feature = "terminal-graphics")]
+                {
+                    use crate::ui::desk::Chrome;
+                    self.theme
+                        .rack
+                        .desk()
+                        .filter(|_| native)
+                        .map(|d| match d.chrome {
+                            Chrome::Warp => "warp",
+                            Chrome::Nextstep => "nextstep",
+                        })
+                }
+                #[cfg(not(feature = "terminal-graphics"))]
+                {
+                    None
+                }
+            },
             native_surface: {
                 #[cfg(feature = "terminal-graphics")]
                 {
