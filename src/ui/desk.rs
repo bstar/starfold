@@ -30,6 +30,57 @@ pub const MENU: u16 = 24;
 pub const SIDEBAR: u16 = 180;
 pub const GUTTER: u16 = 6;
 
+/// Names the window manager's close box picture. warpwm and nextstep-wm
+/// set it for every program they start.
+const WM_CLOSE_VAR: &str = "STAR_WM_CLOSE";
+
+/// A window manager's close box, ready to send as a CORE bitmap.
+#[derive(Debug)]
+struct WmClose {
+    asset: String,
+    png: String,
+    width: u16,
+    height: u16,
+}
+
+/// The close box of the window manager Starfold runs under, read once.
+fn wm_close() -> Option<&'static WmClose> {
+    static ART: std::sync::OnceLock<Option<WmClose>> = std::sync::OnceLock::new();
+    ART.get_or_init(|| {
+        let path = std::env::var_os(WM_CLOSE_VAR)?;
+        let art = load_wm_close(std::path::Path::new(&path));
+        if art.is_none() {
+            tracing::warn!(?path, "Window manager close box unreadable; drawing an X");
+        }
+        art
+    })
+    .as_ref()
+}
+
+fn close_side(want: u16, room: u16, art: Option<&WmClose>) -> u16 {
+    match art {
+        Some(a) if a.width.max(a.height) <= room => want.max(a.width.max(a.height)),
+        _ => want,
+    }
+}
+
+/// A title bar button is small: anything larger is not one.
+fn load_wm_close(path: &std::path::Path) -> Option<WmClose> {
+    let bytes = std::fs::read(path).ok()?;
+    let image = starcore::image::load_from_memory(&bytes).ok()?.to_rgba8();
+    let (width, height) = image.dimensions();
+    if !(1..=64).contains(&width) || !(1..=64).contains(&height) {
+        return None;
+    }
+    let (asset, png) = starcore::terminal_graphics::assets::encode_skin(&image).ok()?;
+    Some(WmClose {
+        asset,
+        png,
+        width: width as u16,
+        height: height as u16,
+    })
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Desk {
     pub chrome: Chrome,
@@ -52,6 +103,9 @@ pub struct Desk {
     pub folder: Rgb,
     /// The scroller's trough, standing in for the era's dither.
     pub trough: Rgb,
+    /// The frontend draws CORE bitmaps, so a window manager's close box
+    /// can be shown as it is.
+    pub skins: bool,
 }
 
 impl Desk {
@@ -79,6 +133,7 @@ impl Desk {
                     title_ink: contrast(select),
                     folder: Rgb::new(232, 200, 74),
                     trough: p.frame.mix(white, 0.5),
+                    skins: p.native_skins(),
                 }
             }
             Chrome::Nextstep => {
@@ -101,6 +156,7 @@ impl Desk {
                     title_ink: white,
                     folder: Rgb::new(196, 184, 150),
                     trough: p.frame.mix(Rgb::new(85, 85, 85), 0.5),
+                    skins: p.native_skins(),
                 }
             }
         }
@@ -264,7 +320,37 @@ impl Desk {
     }
 
     /// A small square button holding a cross.
+    /// A close box. Under one of our window managers it is that window
+    /// manager's own, the one on every title bar, centred in `r` at its
+    /// own size; elsewhere, or where it would not fit, a button with an X.
     pub fn close(&self, s: &mut Surface, r: R) {
+        self.close_with(s, r, wm_close().filter(|_| self.skins));
+    }
+
+    /// The side of a close box drawn `want` pixels high where there are
+    /// `room`: a window manager's is drawn at its own size, so it gets that
+    /// when it fits.
+    pub fn close_side(&self, want: u16, room: u16) -> u16 {
+        close_side(want, room, wm_close().filter(|_| self.skins))
+    }
+
+    fn close_with(&self, s: &mut Surface, r: R, art: Option<&WmClose>) {
+        if let Some(art) = art.filter(|a| a.width <= r.width && a.height <= r.height) {
+            s.assets.insert(art.asset.clone(), Some(art.png.clone()));
+            s.nodes.push(Primitive::Sprite {
+                rect: R::new(
+                    r.x + (r.width - art.width) / 2,
+                    r.y + (r.height - art.height) / 2,
+                    art.width,
+                    art.height,
+                ),
+                asset: art.asset.clone(),
+                source: R::new(0, 0, art.width, art.height),
+                insets: None,
+                tint: None,
+            });
+            return;
+        }
         let face = self.button_face(s, r, false);
         let side = face.width.min(face.height).saturating_sub(4).min(8);
         if side < 3 {
@@ -880,5 +966,52 @@ mod tests {
         // "Places": 667 + 222 + 556 + 500 + 556 + 500 units at 13 pixels.
         assert_eq!(width("Places", FONT, false), 40);
         assert!(width("Places", FONT, true) > width("Places", FONT, false));
+    }
+
+    #[test]
+    fn a_window_managers_close_box_is_drawn_as_it_is_or_an_x_stands_in() {
+        let dir = std::env::temp_dir().join(format!("starfold-wm-close-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("close.png");
+        let mut art = starcore::image::RgbaImage::new(15, 15);
+        art.put_pixel(7, 7, starcore::image::Rgba([0, 0, 0, 255]));
+        art.save(&path).unwrap();
+        let close = load_wm_close(&path).expect("a 15 px close box loads");
+        assert_eq!((close.width, close.height), (15, 15));
+        assert!(load_wm_close(&dir.join("missing.png")).is_none());
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        let d = desk(Chrome::Nextstep);
+        let sprites = |s: &Surface| {
+            s.nodes
+                .iter()
+                .filter_map(|n| match n {
+                    Primitive::Sprite { rect, insets, .. } => Some((*rect, *insets)),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let paths = |s: &Surface| s.nodes.iter().filter(|n| matches!(n, Primitive::Path { .. })).count();
+
+        // Centred at its own size, never stretched, with its picture sent.
+        let mut s = Surface::new(100, 60, hex(d.face)).with_bundled_ui_text();
+        d.close_with(&mut s, R::new(70, 10, 22, 22), Some(&close));
+        assert_eq!(sprites(&s), vec![(R::new(73, 13, 15, 15), None)]);
+        assert!(s.assets.contains_key(&close.asset));
+        assert_eq!(paths(&s), 0);
+        s.validate().unwrap();
+
+        assert_eq!(close_side(10, 24, Some(&close)), 15);
+        assert_eq!(close_side(18, 24, Some(&close)), 18);
+        assert_eq!(close_side(10, 12, Some(&close)), 10);
+        assert_eq!(close_side(10, 24, None), 10);
+
+        // Too small a box, or no window manager's: the X.
+        for (r, art) in [(R::new(70, 10, 12, 12), Some(&close)), (R::new(70, 10, 22, 22), None)] {
+            let mut s = Surface::new(100, 60, hex(d.face)).with_bundled_ui_text();
+            d.close_with(&mut s, r, art);
+            assert!(sprites(&s).is_empty());
+            assert_eq!(paths(&s), 2);
+        }
     }
 }
