@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use super::entry::Entry;
 
 /// What a listing is ordered by.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SortKey {
     #[default]

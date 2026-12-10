@@ -7,10 +7,13 @@
 //! control's pixel box is turned into the cells that cover it for its hit.
 use super::*;
 use crate::ui::desk::{self, Desk, FONT, MENU, SMALL};
+use crate::fold::sort::SortKey;
 
 /// The margin the desktop keeps around its controls and inside its wells:
 /// the window's edge to a control, a well's bevel to its text.
 const PAD: u16 = 10;
+/// Width of the sort direction mark in a list column header.
+const SORT_MARK: u16 = 8;
 /// The space between two controls in a row, and between a toolbar and the
 /// list under it.
 const SPACE: u16 = 6;
@@ -874,17 +877,47 @@ impl App {
             let size_x = x0 + name_width;
             let time_x = size_x + size_width;
             let kind_x = time_x + time_width;
-            for (x, w, text, right_aligned) in [
-                (x0, name_width, "Name", false),
-                (size_x, size_width, "Size", true),
-                (time_x, time_width, "Modified", false),
-                (kind_x, kind_width, "Type", false),
+            let sort = if self.commander {
+                self.panes[pane].sort
+            } else {
+                self.view.sort
+            };
+            for (x, w, text, right_aligned, key) in [
+                (x0, name_width, "Name", false, SortKey::Name),
+                (size_x, size_width, "Size", true, SortKey::Size),
+                (time_x, time_width, "Modified", false, SortKey::Time),
+                (kind_x, kind_width, "Type", false, SortKey::Type),
             ] {
                 if w == 0 {
                     continue;
                 }
-                d.raise(&mut c.surface, R::new(x, head_y, w, head_height));
-                let text_rect = R::new(x + PAD, head_y, w.saturating_sub(PAD * 2), head_height);
+                let head = R::new(x, head_y, w, head_height);
+                d.raise(&mut c.surface, head);
+                c.hits.push((
+                    c.cells(head, list.y - 1, 1),
+                    RackHit::Pane(pane, Action::SortBy(key)),
+                ));
+                let mut text_rect =
+                    R::new(x + PAD, head_y, w.saturating_sub(PAD * 2), head_height);
+                if sort.key == key && text_rect.width > SORT_MARK * 2 {
+                    // The sorted column carries its direction: up for the
+                    // natural order, down reversed, on the side the label
+                    // leaves free.
+                    let mark_x = if right_aligned {
+                        text_rect.x
+                    } else {
+                        text_rect.x + text_rect.width - SORT_MARK
+                    };
+                    d.sort_mark(
+                        &mut c.surface,
+                        R::new(mark_x, head_y, SORT_MARK, head_height),
+                        !sort.reverse,
+                    );
+                    text_rect.width -= SORT_MARK + 2;
+                    if right_aligned {
+                        text_rect.x += SORT_MARK + 2;
+                    }
+                }
                 if right_aligned {
                     desk::label_right(&mut c.surface, text_rect, text, d.ink, FONT, false);
                 } else {

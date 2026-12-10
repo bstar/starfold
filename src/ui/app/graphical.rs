@@ -6071,6 +6071,94 @@ mod tests {
     }
 
     #[test]
+    fn a_desk_list_header_click_sorts_by_its_column_and_again_reverses() {
+        use crate::fold::sort::SortKey;
+        fn click_header(app: &mut App, pane: usize, key: SortKey) {
+            let viewport = Viewport {
+                columns: 160,
+                rows: 60,
+                width: 1600,
+                height: 1200,
+                generation: 1,
+            };
+            Controller::scene(app, viewport);
+            let rect = app
+                .graphical
+                .as_ref()
+                .unwrap()
+                .rack_hits
+                .iter()
+                .find(|(_, hit)| matches!(hit, RackHit::Pane(p, Action::SortBy(k)) if *p == pane && *k == key))
+                .unwrap_or_else(|| panic!("no header for {key:?} in pane {pane}"))
+                .0;
+            let (x, y) = physical_cell(app, rect.x + rect.width / 2, rect.y);
+            for action in ["down", "up"] {
+                Controller::input(
+                    app,
+                    Input::Pointer {
+                        pixel: None,
+                        action: action.into(),
+                        button: 0,
+                        x,
+                        y,
+                        modifiers: 0,
+                    },
+                );
+            }
+        }
+        let cfg = Config::default();
+        let (core, fake) = crate::ui::fake::handle(cfg.core());
+        let mut app = App::new(
+            core,
+            cfg,
+            fake.home().join("config.toml"),
+            None,
+            Graphics::disabled(),
+        );
+        app.theme = crate::ui::theme::tests_support::theme("os2-warp");
+        app.enable_graphical();
+        app.graphical.as_mut().unwrap().pixel_layout = true;
+        fake.pump();
+        app.tick();
+        assert_eq!(app.view.sort.key, SortKey::Name);
+
+        click_header(&mut app, 0, SortKey::Size);
+        fake.pump();
+        app.tick();
+        assert_eq!((app.view.sort.key, app.view.sort.reverse), (SortKey::Size, false));
+        click_header(&mut app, 0, SortKey::Size);
+        fake.pump();
+        app.tick();
+        assert_eq!((app.view.sort.key, app.view.sort.reverse), (SortKey::Size, true));
+        click_header(&mut app, 0, SortKey::Name);
+        fake.pump();
+        app.tick();
+        assert_eq!((app.view.sort.key, app.view.sort.reverse), (SortKey::Name, false));
+
+        // In commander each pane's headers sort that pane, and focus it.
+        let left = fake.fixture.path("projects/starwire");
+        let right = fake.fixture.path("empty");
+        app.core.send(Command::RestoreCommander {
+            dirs: [left, right],
+            active: 0,
+            enabled: true,
+        });
+        fake.pump();
+        app.tick();
+        click_header(&mut app, 1, SortKey::Time);
+        fake.pump();
+        app.tick();
+        assert_eq!(app.active_pane, 1);
+        assert_eq!(app.panes[1].sort.key, SortKey::Time);
+        assert_eq!(app.panes[0].sort.key, SortKey::Name);
+        click_header(&mut app, 1, SortKey::Time);
+        fake.pump();
+        app.tick();
+        assert!(app.panes[1].sort.reverse);
+        assert!(!app.panes[0].sort.reverse);
+    }
+
+    #[test]
     fn native_rack_controls_copy_to_the_clicked_pane_and_reveal_the_queue_cursor() {
         fn click(app: &mut App, predicate: impl Fn(RackHit) -> bool) {
             let rect = app

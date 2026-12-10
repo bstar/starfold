@@ -722,6 +722,11 @@ impl Desk {
         triangle(s, face, up, self.ink);
     }
 
+    /// A list header's sort direction: a bare triangle, no button face.
+    pub fn sort_mark(&self, s: &mut Surface, r: R, up: bool) {
+        triangle(s, r, up, self.ink);
+    }
+
     /// A scroller's trough.
     pub fn trough(&self, s: &mut Surface, r: R) {
         s.fill(r, &hex(self.trough), 0);

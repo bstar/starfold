@@ -214,6 +214,7 @@ struct PaneView {
     error: Option<String>,
     truncated: bool,
     space: Option<(u64, u64)>,
+    sort: crate::fold::sort::SortOrder,
 }
 
 fn place_items(state: &crate::fold::State) -> Vec<super::places::PlaceItem> {
@@ -1702,6 +1703,7 @@ impl App {
                     error: listing.and_then(|l| l.error.clone()),
                     truncated: listing.is_some_and(|l| l.truncated),
                     space: listing.and_then(|l| l.space),
+                    sort: state.pane_sorts[index - 1],
                 }
             })
             .collect();
@@ -2810,6 +2812,16 @@ impl App {
             Action::ReverseSort => {
                 let mut sort = self.view.sort;
                 sort.reverse = !sort.reverse;
+                self.core.send(Command::SetSort(sort));
+            }
+            Action::SortBy(key) => {
+                let mut sort = self.core.state().active_sort();
+                if sort.key == key {
+                    sort.reverse = !sort.reverse;
+                } else {
+                    sort.key = key;
+                    sort.reverse = false;
+                }
                 self.core.send(Command::SetSort(sort));
             }
             Action::Filter => {

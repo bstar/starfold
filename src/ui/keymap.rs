@@ -157,6 +157,9 @@ pub enum Action {
     ToggleHidden,
     NextSortKey,
     ReverseSort,
+    /// A click on a list column's header: sort by that column, or reverse
+    /// the order when it is already the column sorted by. Has no key.
+    SortBy(crate::fold::sort::SortKey),
     Filter,
     /// `z`: the next of the preview's three picture scales. Global, like
     /// every other `view` key.
