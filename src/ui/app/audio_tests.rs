@@ -1135,3 +1135,103 @@ fn a_headless_player_takes_the_header_row() {
     assert_eq!(headless.bottom(), framed.bottom());
     assert_eq!((headless.x, headless.width), (framed.x, framed.width));
 }
+
+#[cfg(all(unix, feature = "terminal-graphics"))]
+#[test]
+fn desk_player_close_is_painted_in_amps_slot_and_closes_the_preview() {
+    use starcore::native_surface::{HitRegion, PixelRect as R, Primitive, Surface};
+    use starcore::terminal_graphics::{
+        protocol::{Component, Input, Viewport},
+        session::Controller,
+    };
+    let (mut app, fake, _, _) = media_app();
+    app.theme = crate::ui::theme::tests_support::theme("os2-warp");
+    app.enable_graphical();
+    app.graphical.as_mut().unwrap().pixel_layout = true;
+    app.graphical.as_mut().unwrap().skin_mode = true;
+    let (program, _log) = fake_player_with_hello(
+        &fake,
+        "desk-close-amp",
+        false,
+        r#"{"type":"hello","protocol":1,"extensions":["mp3"],"capabilities":["transport_images","native_surface_v1","native_skin_v1","native_pixels_v1"]}"#,
+        r#"{"type":"status","playing":true,"paused":false,"title":"track"}"#,
+    );
+    app.audio = player(program);
+    app.key(key(KeyCode::Enter));
+    wait_for(|| {
+        app.tick();
+        app.audio.transport_images_available()
+    });
+    let viewport = Viewport {
+        columns: 160,
+        rows: 54,
+        width: 1601,
+        height: 1081,
+        generation: 1,
+    };
+    Controller::scene(&mut app, viewport);
+    let presentation = app.audio_presentation.clone().unwrap();
+    let [w, h] = presentation.pixel_size.unwrap();
+    // The deck's slot, as STAR/AMP leaves it: a hit region and no paint.
+    let slot = R::new(w - 26, 37, 22, 22);
+    let mut surface = Surface::new(w, h, "#cccccc".into()).with_physical_text();
+    surface.hits.push(HitRegion {
+        rect: slot,
+        action: "close".into(),
+    });
+    app.audio_frame = Some(audio_embed::Frame {
+        generation: presentation.generation,
+        width: presentation.width,
+        height: presentation.height,
+        cells: vec![],
+        images: vec![],
+        surface: Some(surface),
+    });
+    let scene = Controller::scene(&mut app, viewport);
+    let (source, deck) = scene
+        .components
+        .iter()
+        .find_map(|c| match c {
+            Component::Surface { rect, surface } if surface.hits.iter().any(|h| h.rect == slot) => {
+                Some((*rect, surface))
+            }
+            _ => None,
+        })
+        .expect("AMP surface");
+    // No window manager's art in a test: the X, inside the slot.
+    let xs: Vec<_> = deck
+        .nodes
+        .iter()
+        .filter_map(|n| match n {
+            Primitive::Path { rect, .. } => Some(*rect),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(xs.len(), 2);
+    assert!(xs.iter().all(|r| r.x >= slot.x
+        && r.y >= slot.y
+        && r.x + r.width <= slot.x + slot.width
+        && r.y + r.height <= slot.y + slot.height));
+    let target = scene
+        .placements
+        .iter()
+        .find(|p| p.source == source)
+        .unwrap()
+        .target;
+    let close = app.graphical.as_ref().unwrap().preview_close.expect("close target");
+    assert_eq!(close, R::new(target.x + slot.x, target.y + slot.y, 22, 22));
+    assert!(app.layout.preview_open);
+    Controller::input(
+        &mut app,
+        Input::Pointer {
+            action: "down".into(),
+            button: 0,
+            x: 0,
+            y: 0,
+            pixel: Some([u32::from(close.x + 11), u32::from(close.y + 11)]),
+            modifiers: 0,
+        },
+    );
+    assert!(!app.layout.preview_open, "the corner close closes the preview");
+    app.stop_audio();
+}

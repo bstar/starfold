@@ -24,7 +24,7 @@ pub(super) struct State {
     placements: Vec<starcore::terminal_graphics::placement::Placement>,
     rack_hits: Vec<(Rect, RackHit)>,
     breadcrumb_hits: Vec<(Rect, usize, PathBuf)>,
-    preview_close: Option<starcore::native_surface::PixelRect>,
+    pub(super) preview_close: Option<starcore::native_surface::PixelRect>,
     viewport: Option<Viewport>,
     preserved_preview: Option<(u16, u16)>,
     pointer_capture: Option<starcore::terminal_graphics::placement::Placement>,
@@ -1427,6 +1427,11 @@ fn native_header(
     }
 }
 
+/// Where AMP's deck leaves room for the host's close box, if it does.
+fn amp_close(surface: &starcore::native_surface::Surface) -> Option<starcore::native_surface::PixelRect> {
+    surface.hits.iter().find(|h| h.action == "close").map(|h| h.rect)
+}
+
 impl App {
     /// The frame, before the desktop's type is pinned to its size.
     fn compose_scene(&mut self, viewport: Viewport) -> Scene {
@@ -2184,9 +2189,17 @@ impl App {
                 use std::hash::{Hash, Hasher};
                 let body = self.audio_body(regions.rect_of(ModuleId::Preview));
                 if let Some(surface) = &frame.surface {
+                    let mut surface = surface.clone();
+                    // A desktop deck leaves a slot for the preview's close,
+                    // in the same corner as every other preview's.
+                    if let Some(d) = self.theme.rack.desk() {
+                        if let Some(close) = amp_close(&surface) {
+                            d.close(&mut surface, close);
+                        }
+                    }
                     scene.components.push(Component::Surface {
                         rect: body.into(),
-                        surface: surface.clone(),
+                        surface,
                     });
                 }
                 let cache = &mut self.graphical.as_mut().unwrap().audio_images;
@@ -2421,6 +2434,10 @@ impl App {
                 target,
             ))
         });
+        let desk_audio = (self.theme.rack.desk().is_some()
+            && self.audio_here()
+            && self.layout.preview_open)
+            .then(|| self.audio_body(regions.rect_of(ModuleId::Preview)));
         let state = self.graphical.as_mut().unwrap();
         state.placements.clear();
         state.resize_handle = None;
@@ -2562,6 +2579,30 @@ impl App {
                     hit.rect.height,
                 ))
             });
+            // The desk's player has no strip: its close is in AMP's slot,
+            // wherever its placement puts the deck.
+            if let Some(body) = desk_audio.filter(|_| state.preview_close.is_none()) {
+                state.preview_close = scene.components.iter().find_map(|component| {
+                    let Component::Surface { rect, surface } = component else {
+                        return None;
+                    };
+                    if *rect != body.into() {
+                        return None;
+                    }
+                    let close = amp_close(surface)?;
+                    let target = scene
+                        .placements
+                        .iter()
+                        .find(|p| p.source == body.into() && p.overlay.is_none())?
+                        .target;
+                    Some(starcore::native_surface::PixelRect::new(
+                        target.x + close.x,
+                        target.y + close.y,
+                        close.width,
+                        close.height,
+                    ))
+                });
+            }
         }
         scene
     }
