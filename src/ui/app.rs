@@ -3950,6 +3950,7 @@ impl App {
                 .graphical
                 .as_ref()
                 .is_some_and(|state| state.uses_pixel_layout());
+            self.layout.desk = self.layout.native_rack && self.theme.rack.desk().is_some();
             if pixels && area.width >= layout::MIN_COLS + 4 && area.height >= layout::MIN_ROWS + 2 {
                 padding = (1, 0);
             }
@@ -3965,7 +3966,7 @@ impl App {
         self.layout.ops_active = self.view.ops_active || incoming;
         self.layout.tabs_visible = self.core.state().tabs.tabs.len() > 1;
         #[cfg(feature = "terminal-graphics")]
-        if self.layout.native_rack && area.height >= 40 {
+        if self.layout.native_rack && (area.height >= 40 || self.layout.desk) {
             self.layout.tabs_visible = true;
         }
         #[cfg(feature = "terminal-graphics")]

@@ -125,6 +125,9 @@ fn color(c: starcore::ratatui::style::Color, fallback: &str) -> String {
         _ => fallback.into(),
     }
 }
+/// The pixels between a desktop pane's title row and its contents.
+const DESK_TITLE_GAP: u16 = 4;
+
 /// Pixel presentation keeps controller cells as logical coordinates only. The
 /// renderer and pointer adapter share these placements, including modal layers.
 fn pixel_placements(
@@ -163,6 +166,7 @@ fn pixel_placements(
     let preview = regions.rect_of(ModuleId::Preview);
     let operations = regions.rect_of(ModuleId::Operations);
     let deck = !preview.is_empty() && !operations.is_empty() && preview.y == operations.y;
+    let stack = regions.rect_of(ModuleId::Stack);
     sources.push(regions.rect_of(ModuleId::Stack));
     if !preview.is_empty() {
         sources.push(if deck {
@@ -199,6 +203,7 @@ fn pixel_placements(
             }
         })
         .collect();
+    let mut player = None;
     if regions.audio_active {
         if let Some(index) = sources.iter().position(|r| *r == preview) {
             let body = audio_body(preview);
@@ -230,10 +235,70 @@ fn pixel_placements(
                     .height
                     .saturating_sub(other_rows + gap * (sources.len() as u16 - 1) + 200);
                 heights[index] = requested.min(available.max(metrics.control));
+                player = Some(index);
             }
         }
     }
-    let mut targets = placement::column(area, gap, &heights, flexible);
+    // The desktop gives every pane the same whole number of pixels per row.
+    // A pane sized on its own got a fractional row of its own, so dragging
+    // the preview's divider resized the toolbar, the title strips and every
+    // list row with it. What the rows leave over goes to the gaps, which
+    // only a window resize changes.
+    let mut gaps = vec![gap; sources.len().saturating_sub(1)];
+    let mut toolbar_room = 0;
+    let mut gridded = false;
+    if desk {
+        let pad = 2 * inset + DESK_TITLE_GAP;
+        let grid: Vec<usize> = (0..sources.len())
+            .filter(|i| {
+                let r = sources[*i];
+                r.height >= 6 && Some(r) != regions.tabs && r != regions.status
+                    && Some(*i) != player
+            })
+            .collect();
+        let rows: u32 = grid
+            .iter()
+            .map(|i| u32::from(sources[*i].height - 3))
+            .sum();
+        let fixed: u32 = (0..sources.len())
+            .filter(|i| !grid.contains(i))
+            .map(|i| u32::from(heights[i]))
+            .sum::<u32>()
+            + u32::from(gap) * gaps.len() as u32
+            + u32::from(pad) * grid.len() as u32;
+        let room = u32::from(area.height).saturating_sub(fixed);
+        if rows > 0 && room / rows >= 12 {
+            let unit = room / rows;
+            let mut slack = (room - unit * rows) as u16;
+            for i in &grid {
+                heights[*i] = pad + (sources[*i].height - 3) * unit as u16;
+            }
+            if grid.contains(&flexible) {
+                toolbar_room = (slack / 3).min(12);
+                heights[flexible] += toolbar_room;
+                slack -= toolbar_room;
+            }
+            let count = gaps.len() as u16;
+            for (i, g) in gaps.iter_mut().enumerate() {
+                *g += slack / count + u16::from((i as u16) < slack % count);
+            }
+            gridded = true;
+        }
+    }
+    let mut targets = if gridded {
+        let mut y = area.y;
+        heights
+            .iter()
+            .enumerate()
+            .map(|(i, height)| {
+                let target = R::new(area.x, y, area.width, *height);
+                y += height + gaps.get(i).copied().unwrap_or(0);
+                target
+            })
+            .collect()
+    } else {
+        placement::column(area, gap, &heights, flexible)
+    };
     let mut result = Vec::new();
     if let Some(sidebar) = regions.tabs.filter(|_| regions.workspace_sidebar) {
         let bottom = targets
@@ -278,7 +343,13 @@ fn pixel_placements(
             p.padding = Some(placement::PanelPadding {
                 inset,
                 // The row between a title strip and its contents.
-                gap: if desk { 4 } else { gap },
+                gap: if !desk {
+                    gap
+                } else if p.source.y == stack.y && p.source.height == stack.height {
+                    DESK_TITLE_GAP + toolbar_room
+                } else {
+                    DESK_TITLE_GAP
+                },
             });
         }
     }
@@ -1356,227 +1427,9 @@ fn native_header(
     }
 }
 
-impl Controller for App {
-    fn supports_presentation_switch(&self) -> bool {
-        true
-    }
-    fn presentation(&mut self, cells: bool) {
-        Controller::input(self, Input::CancelPointer);
-        let state = self.graphical.as_mut().unwrap();
-        state.preserved_preview = self
-            .layout
-            .last
-            .as_ref()
-            .zip(state.viewport)
-            .map(|(r, v)| (r.rect_of(ModuleId::Preview).height, v.rows));
-        state.cell_mode = cells;
-        state.placements.clear();
-        state.rack_hits.clear();
-        state.breadcrumb_hits.clear();
-        state.pointer_capture = None;
-        state.audio_pointer_held = false;
-        state.base_buffer = None;
-        state.base_scrollbars.clear();
-        state.resize_handle = None;
-        self.layout.preview_resize = None;
-        self.layout.last = None;
-        self.extension_viewport_sent = None;
-        self.bars.release();
-        self.repaint = true;
-        self.graphics
-            .set_mode(if cells { Mode::Blocks } else { Mode::Off });
-    }
-    fn frame_interval(&self) -> Duration {
-        let graphics = self.graphical.as_ref().unwrap();
-        if graphics.rendered_version != self.seen_version
-            || (self.layout.preview_open
-                && self.editor.is_none()
-                && !self.audio_here()
-                && graphics
-                    .thumbnail
-                    .as_ref()
-                    .is_some_and(|worker| !worker.output.is_empty()))
-        {
-            return Duration::ZERO;
-        }
-        let busy = (self.layout.preview_open
-            && self.preview_animation.is_some()
-            && !self.native_animation_playback())
-            || self.view.loading
-            || self.movie_loading_stage().is_some()
-            || self.overlays.is_open()
-            || self.places.is_some()
-            || self.tab_picker.is_some()
-            || self.graphical.as_ref().unwrap().video.is_some()
-            || self.audio_path.is_some()
-            || self.editor.is_some()
-            || self.dnd.drag_active
-            || self.graphical.as_ref().unwrap().authorization.is_some()
-            || self.view.ops.iter().any(|op| {
-                matches!(
-                    op.tone,
-                    panels::operations::Tone::Running | panels::operations::Tone::Pending
-                )
-            });
-        if busy {
-            Duration::from_millis(if std::env::var_os("SSH_CONNECTION").is_some() {
-                67
-            } else {
-                33
-            })
-        } else {
-            Duration::from_secs(1)
-        }
-    }
-    fn output_pending(&mut self, pending: bool) {
-        self.graphical.as_mut().unwrap().output_pending = pending;
-    }
-    fn attached(&mut self) {
-        self.dnd.enabled = false;
-        self.suspend_video();
-        self.graphical.as_mut().unwrap().video_capable = false;
-        self.graphical.as_mut().unwrap().cell_mode = false;
-        self.graphical.as_mut().unwrap().animated_images = false;
-        self.graphical.as_mut().unwrap().surface_mode = false;
-        self.graphical.as_mut().unwrap().skin_mode = false;
-        self.graphical.as_mut().unwrap().pixel_layout = false;
-        self.graphics.set_mode(Mode::Off);
-    }
-    fn capabilities(
-        &mut self,
-        capabilities: starcore::terminal_graphics::capabilities::Capabilities,
-    ) {
-        if (!capabilities.audio_relay || capabilities.local_media)
-            && self.graphical.as_ref().is_some_and(|s| s.audio_local)
-        {
-            let _ = self.audio.set_audio_local(false);
-            self.close_audio_relay();
-            self.graphical.as_mut().unwrap().audio_local = false;
-        }
-        if capabilities.audio_relay && !capabilities.local_media && !self.audio_here() {
-            if let Err(error) = self.audio.set_audio_local(true) {
-                self.audio_error = Some(error);
-            } else {
-                self.graphical.as_mut().unwrap().audio_local = true;
-            }
-        }
-        // A new presentation connection needs a fresh audio epoch and credits.
-        if capabilities.audio_relay && self.graphical.as_ref().is_some_and(|s| s.audio_local) {
-            self.close_audio_relay();
-            if let Err(error) = self.audio.set_audio_local(true) {
-                self.audio_error = Some(error);
-            }
-        }
-        self.graphical.as_mut().unwrap().video_capable = capabilities.video;
-        self.graphical.as_mut().unwrap().video_player = capabilities.video_player;
-        self.graphical.as_mut().unwrap().original_media = capabilities.original_media;
-        self.graphical.as_mut().unwrap().local_media = capabilities.local_media;
-        self.graphical.as_mut().unwrap().audio_relay_capable =
-            capabilities.audio_relay && !capabilities.local_media;
-        self.graphical.as_mut().unwrap().presentation_switch = capabilities.presentation_switch;
-        let cells = capabilities.cell_presentation.unwrap_or(
-            capabilities.image_transport
-                == starcore::terminal_graphics::capabilities::ImageTransport::None,
-        );
-        self.graphical.as_mut().unwrap().cell_mode = cells;
-        let state = self.graphical.as_mut().unwrap();
-        if state.animated_images != capabilities.animated_images {
-            state.image_source = None;
-        }
-        state.animated_images = capabilities.animated_images;
-        self.graphical.as_mut().unwrap().surface_mode = capabilities.native_surfaces;
-        self.graphical.as_mut().unwrap().skin_mode =
-            capabilities.native_surfaces && capabilities.native_skins;
-        self.graphical.as_mut().unwrap().pixel_layout = capabilities.pixel_layout;
-        self.graphics
-            .set_mode(if cells { Mode::Blocks } else { Mode::Off });
-    }
-    fn detached(&mut self) {
-        self.suspend_video();
-        self.graphical.as_mut().unwrap().video_capable = false;
-        self.save_workspace(true);
-        self.graphical.as_mut().unwrap().authorization = None;
-        if let Some(op) = self.dnd.import_op {
-            self.core.send(Command::Cancel(op));
-        }
-        if let Some(op) = self.dnd.export_op {
-            self.core.send(Command::Cancel(op));
-        }
-        Controller::input(self, Input::CancelPointer);
-    }
-    fn tick(&mut self) {
-        let _chrome =
-            starcore::chrome::frame::padding_scope(self.graphical.as_ref().unwrap().padded_chrome);
-        let _rack = panels::stack::rack_scope(
-            self.layout.native_rack && self.layout.last.as_ref().is_some_and(layout::rack_browser),
-            self.theme.desktop_chrome(),
-        );
-        App::tick(self);
-        self.tick_video();
-        let phase = self
-            .movie_loading_stage()
-            .map(|_| (self.animation_started.elapsed().as_millis() / 120) as usize);
-        if self.graphical.as_ref().unwrap().loading_phase != phase {
-            self.graphical.as_mut().unwrap().loading_phase = phase;
-            self.repaint = true;
-        }
-        if let Some(op) = self.pending_elevated_delete.take() {
-            // No controlling TTY exists on a headless SSH host. -S uses stdin
-            // while retaining sudo's parent-process timestamp scope, shared by
-            // this process's subsequent narrowly scoped -n delete workers.
-            let child = std::process::Command::new("sudo")
-                .args(["-S", "-v", "-p", ""])
-                .stdin(std::process::Stdio::piped())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .spawn();
-            match child {
-                Ok(mut child) => {
-                    if let Some(input) = child.stdin.take() {
-                        self.graphical.as_mut().unwrap().authorization = Some(Authorization {
-                            op,
-                            child,
-                            input,
-                            secret: vec![],
-                        });
-                    }
-                }
-                Err(error) => {
-                    self.note = Some((
-                        format!("Administrator authorization failed: {error}"),
-                        NoteLevel::Error,
-                        Instant::now(),
-                    ))
-                }
-            }
-        }
-        let result = self
-            .graphical
-            .as_mut()
-            .unwrap()
-            .authorization
-            .as_mut()
-            .and_then(|auth| auth.child.try_wait().ok().flatten());
-        if let Some(status) = result {
-            let auth = self
-                .graphical
-                .as_mut()
-                .unwrap()
-                .authorization
-                .take()
-                .unwrap();
-            if status.success() {
-                self.core.send(Command::QueueElevatedDelete(auth.op));
-            } else {
-                self.note = Some((
-                    "Administrator authorization was cancelled or denied".into(),
-                    NoteLevel::Error,
-                    Instant::now(),
-                ));
-            }
-        }
-    }
-    fn scene(&mut self, viewport: Viewport) -> Scene {
+impl App {
+    /// The frame, before the desktop's type is pinned to its size.
+    fn compose_scene(&mut self, viewport: Viewport) -> Scene {
         self.graphical.as_mut().unwrap().preview_close = None;
         if self
             .graphical
@@ -1593,12 +1446,16 @@ impl Controller for App {
         state.breadcrumb_hits.clear();
         state.resize_handle = None;
         state.viewport = Some(viewport);
-        // Keep compact chrome at the established terminal floor.
-        state.padded_chrome = !state.cell_mode
-            && state.surface_mode
-            && viewport.rows
-                >= (layout::MIN_ROWS + 8)
-                    .saturating_add(self.cfg.ui.padding_y.max(1).saturating_mul(2));
+        // Keep compact chrome at the established terminal floor. A period
+        // desktop has no compact form: it keeps its own chrome down to the
+        // smallest window its layout allows.
+        let floor = if self.theme.rack.desk().is_some() {
+            layout::DESK_MIN_ROWS
+        } else {
+            (layout::MIN_ROWS + 8).saturating_add(self.cfg.ui.padding_y.max(1).saturating_mul(2))
+        };
+        state.padded_chrome =
+            !state.cell_mode && state.surface_mode && viewport.rows >= floor;
         // Native rows have independent cursor/mark indicators, so their fill
         // can stay subtle while labels retain readable text contrast.
         self.theme
@@ -2705,6 +2562,239 @@ impl Controller for App {
                     hit.rect.height,
                 ))
             });
+        }
+        scene
+    }
+}
+
+impl Controller for App {
+    fn supports_presentation_switch(&self) -> bool {
+        true
+    }
+    fn presentation(&mut self, cells: bool) {
+        Controller::input(self, Input::CancelPointer);
+        let state = self.graphical.as_mut().unwrap();
+        state.preserved_preview = self
+            .layout
+            .last
+            .as_ref()
+            .zip(state.viewport)
+            .map(|(r, v)| (r.rect_of(ModuleId::Preview).height, v.rows));
+        state.cell_mode = cells;
+        state.placements.clear();
+        state.rack_hits.clear();
+        state.breadcrumb_hits.clear();
+        state.pointer_capture = None;
+        state.audio_pointer_held = false;
+        state.base_buffer = None;
+        state.base_scrollbars.clear();
+        state.resize_handle = None;
+        self.layout.preview_resize = None;
+        self.layout.last = None;
+        self.extension_viewport_sent = None;
+        self.bars.release();
+        self.repaint = true;
+        self.graphics
+            .set_mode(if cells { Mode::Blocks } else { Mode::Off });
+    }
+    fn frame_interval(&self) -> Duration {
+        let graphics = self.graphical.as_ref().unwrap();
+        if graphics.rendered_version != self.seen_version
+            || (self.layout.preview_open
+                && self.editor.is_none()
+                && !self.audio_here()
+                && graphics
+                    .thumbnail
+                    .as_ref()
+                    .is_some_and(|worker| !worker.output.is_empty()))
+        {
+            return Duration::ZERO;
+        }
+        let busy = (self.layout.preview_open
+            && self.preview_animation.is_some()
+            && !self.native_animation_playback())
+            || self.view.loading
+            || self.movie_loading_stage().is_some()
+            || self.overlays.is_open()
+            || self.places.is_some()
+            || self.tab_picker.is_some()
+            || self.graphical.as_ref().unwrap().video.is_some()
+            || self.audio_path.is_some()
+            || self.editor.is_some()
+            || self.dnd.drag_active
+            || self.graphical.as_ref().unwrap().authorization.is_some()
+            || self.view.ops.iter().any(|op| {
+                matches!(
+                    op.tone,
+                    panels::operations::Tone::Running | panels::operations::Tone::Pending
+                )
+            });
+        if busy {
+            Duration::from_millis(if std::env::var_os("SSH_CONNECTION").is_some() {
+                67
+            } else {
+                33
+            })
+        } else {
+            Duration::from_secs(1)
+        }
+    }
+    fn output_pending(&mut self, pending: bool) {
+        self.graphical.as_mut().unwrap().output_pending = pending;
+    }
+    fn attached(&mut self) {
+        self.dnd.enabled = false;
+        self.suspend_video();
+        self.graphical.as_mut().unwrap().video_capable = false;
+        self.graphical.as_mut().unwrap().cell_mode = false;
+        self.graphical.as_mut().unwrap().animated_images = false;
+        self.graphical.as_mut().unwrap().surface_mode = false;
+        self.graphical.as_mut().unwrap().skin_mode = false;
+        self.graphical.as_mut().unwrap().pixel_layout = false;
+        self.graphics.set_mode(Mode::Off);
+    }
+    fn capabilities(
+        &mut self,
+        capabilities: starcore::terminal_graphics::capabilities::Capabilities,
+    ) {
+        if (!capabilities.audio_relay || capabilities.local_media)
+            && self.graphical.as_ref().is_some_and(|s| s.audio_local)
+        {
+            let _ = self.audio.set_audio_local(false);
+            self.close_audio_relay();
+            self.graphical.as_mut().unwrap().audio_local = false;
+        }
+        if capabilities.audio_relay && !capabilities.local_media && !self.audio_here() {
+            if let Err(error) = self.audio.set_audio_local(true) {
+                self.audio_error = Some(error);
+            } else {
+                self.graphical.as_mut().unwrap().audio_local = true;
+            }
+        }
+        // A new presentation connection needs a fresh audio epoch and credits.
+        if capabilities.audio_relay && self.graphical.as_ref().is_some_and(|s| s.audio_local) {
+            self.close_audio_relay();
+            if let Err(error) = self.audio.set_audio_local(true) {
+                self.audio_error = Some(error);
+            }
+        }
+        self.graphical.as_mut().unwrap().video_capable = capabilities.video;
+        self.graphical.as_mut().unwrap().video_player = capabilities.video_player;
+        self.graphical.as_mut().unwrap().original_media = capabilities.original_media;
+        self.graphical.as_mut().unwrap().local_media = capabilities.local_media;
+        self.graphical.as_mut().unwrap().audio_relay_capable =
+            capabilities.audio_relay && !capabilities.local_media;
+        self.graphical.as_mut().unwrap().presentation_switch = capabilities.presentation_switch;
+        let cells = capabilities.cell_presentation.unwrap_or(
+            capabilities.image_transport
+                == starcore::terminal_graphics::capabilities::ImageTransport::None,
+        );
+        self.graphical.as_mut().unwrap().cell_mode = cells;
+        let state = self.graphical.as_mut().unwrap();
+        if state.animated_images != capabilities.animated_images {
+            state.image_source = None;
+        }
+        state.animated_images = capabilities.animated_images;
+        self.graphical.as_mut().unwrap().surface_mode = capabilities.native_surfaces;
+        self.graphical.as_mut().unwrap().skin_mode =
+            capabilities.native_surfaces && capabilities.native_skins;
+        self.graphical.as_mut().unwrap().pixel_layout = capabilities.pixel_layout;
+        self.graphics
+            .set_mode(if cells { Mode::Blocks } else { Mode::Off });
+    }
+    fn detached(&mut self) {
+        self.suspend_video();
+        self.graphical.as_mut().unwrap().video_capable = false;
+        self.save_workspace(true);
+        self.graphical.as_mut().unwrap().authorization = None;
+        if let Some(op) = self.dnd.import_op {
+            self.core.send(Command::Cancel(op));
+        }
+        if let Some(op) = self.dnd.export_op {
+            self.core.send(Command::Cancel(op));
+        }
+        Controller::input(self, Input::CancelPointer);
+    }
+    fn tick(&mut self) {
+        let _chrome =
+            starcore::chrome::frame::padding_scope(self.graphical.as_ref().unwrap().padded_chrome);
+        let _rack = panels::stack::rack_scope(
+            self.layout.native_rack && self.layout.last.as_ref().is_some_and(layout::rack_browser),
+            self.theme.desktop_chrome(),
+        );
+        App::tick(self);
+        self.tick_video();
+        let phase = self
+            .movie_loading_stage()
+            .map(|_| (self.animation_started.elapsed().as_millis() / 120) as usize);
+        if self.graphical.as_ref().unwrap().loading_phase != phase {
+            self.graphical.as_mut().unwrap().loading_phase = phase;
+            self.repaint = true;
+        }
+        if let Some(op) = self.pending_elevated_delete.take() {
+            // No controlling TTY exists on a headless SSH host. -S uses stdin
+            // while retaining sudo's parent-process timestamp scope, shared by
+            // this process's subsequent narrowly scoped -n delete workers.
+            let child = std::process::Command::new("sudo")
+                .args(["-S", "-v", "-p", ""])
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn();
+            match child {
+                Ok(mut child) => {
+                    if let Some(input) = child.stdin.take() {
+                        self.graphical.as_mut().unwrap().authorization = Some(Authorization {
+                            op,
+                            child,
+                            input,
+                            secret: vec![],
+                        });
+                    }
+                }
+                Err(error) => {
+                    self.note = Some((
+                        format!("Administrator authorization failed: {error}"),
+                        NoteLevel::Error,
+                        Instant::now(),
+                    ))
+                }
+            }
+        }
+        let result = self
+            .graphical
+            .as_mut()
+            .unwrap()
+            .authorization
+            .as_mut()
+            .and_then(|auth| auth.child.try_wait().ok().flatten());
+        if let Some(status) = result {
+            let auth = self
+                .graphical
+                .as_mut()
+                .unwrap()
+                .authorization
+                .take()
+                .unwrap();
+            if status.success() {
+                self.core.send(Command::QueueElevatedDelete(auth.op));
+            } else {
+                self.note = Some((
+                    "Administrator authorization was cancelled or denied".into(),
+                    NoteLevel::Error,
+                    Instant::now(),
+                ));
+            }
+        }
+    }
+    fn scene(&mut self, viewport: Viewport) -> Scene {
+        let mut scene = self.compose_scene(viewport);
+        if self.theme.rack.desk().is_some() {
+            for component in &mut scene.components {
+                if let Component::Surface { surface, .. } = component {
+                    crate::ui::desk::keep_type_size(surface);
+                }
+            }
         }
         scene
     }

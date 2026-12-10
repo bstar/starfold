@@ -754,6 +754,30 @@ pub fn label_right(
     s.right_aligned_text.push(node);
 }
 
+/// Give every label the height its type needs. CORE shrinks a label whose
+/// box is shorter than its line, which is how a tight row used to change the
+/// size of the type in it; a box grown about its middle draws the same line
+/// at the size it asked for.
+pub fn keep_type_size(s: &mut Surface) {
+    if s.cell_size.is_some() {
+        return;
+    }
+    let height = s.height;
+    for node in &mut s.nodes {
+        if let Primitive::Text { rect, size, .. } = node {
+            let line = (*size * 6).div_ceil(5) + 1;
+            // A primitive may not leave its surface.
+            if rect.height < line && line <= height {
+                rect.y = rect
+                    .y
+                    .saturating_sub((line - rect.height) / 2)
+                    .min(height - line);
+                rect.height = line;
+            }
+        }
+    }
+}
+
 /// One glyph's advance in the bundled sans face, in pixels at `size`.
 ///
 /// The frontend shapes the text; the controller only needs widths to lay

@@ -39,7 +39,7 @@ pub fn pane_rect(area: Rect, pane: usize) -> Rect {
 
 pub fn rack_browser(regions: &Regions) -> bool {
     let stack = regions.rect_of(ModuleId::Stack);
-    stack.width >= 100 && stack.height >= 10
+    regions.desk || (stack.width >= 100 && stack.height >= 10)
 }
 
 /// Below this the layout is not drawn at all.
@@ -68,6 +68,11 @@ pub const STACK_MIN_ROWS: u16 = 2 + header::ROWS + 1 + 1 + LIST_ROWS_MIN;
 /// status row.
 pub const MIN_ROWS: u16 = STACK_MIN_ROWS + 2 * COLLAPSED_ROWS + 1;
 
+/// The fewest rows a period desktop lays itself out in: a padded file pane
+/// at its floor, a folded preview, the gap between them, two rows of tabs
+/// and the status bar.
+pub const DESK_MIN_ROWS: u16 = STACK_MIN_ROWS + COLLAPSED_ROWS + 4 + 1 + 2 + 2;
+
 /// One frame's geometry.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Regions {
@@ -82,6 +87,8 @@ pub struct Regions {
     pub workspace_sidebar: bool,
     /// A visible embedded player needs its own physical display height.
     pub audio_active: bool,
+    /// A period desktop draws its own file pane at any width.
+    pub desk: bool,
 }
 
 impl Regions {
@@ -110,6 +117,9 @@ pub struct LayoutState {
     pub workspace_sidebar: bool,
     /// Native rack layout uses a shared lower deck on roomy viewports.
     pub native_rack: bool,
+    /// A period desktop keeps its own layout down to the smallest window it
+    /// can draw, rather than changing to the compact one on the way there.
+    pub desk: bool,
     /// An embedded player reserves ten body rows when possible, five at
     /// the terminal floor, temporarily borrowing rows from the file list.
     pub audio_active: bool,
@@ -145,6 +155,7 @@ impl LayoutState {
             tab_rows: 1,
             workspace_sidebar: false,
             native_rack: false,
+            desk: false,
             audio_active: false,
             editor_active: false,
             ops_active: false,
@@ -173,8 +184,15 @@ impl LayoutState {
         let extra = starcore::chrome::frame::extra_rows();
         let gap = extra / 2;
         let gutters = gap * 2;
-        let min_rows = MIN_ROWS + 3 * extra + gutters;
         let collapsed_rows = COLLAPSED_ROWS + extra;
+        let desk = self.desk && self.native_rack && extra > 0;
+        let min_rows = if desk {
+            // A file pane at its floor over a folded preview: the queue only
+            // opens where there is room for it.
+            STACK_MIN_ROWS + extra + collapsed_rows + gap + 2 + self.tab_rows
+        } else {
+            MIN_ROWS + 3 * extra + gutters
+        };
         if area.width < MIN_COLS || area.height < min_rows {
             self.last = None;
             return None;
@@ -191,8 +209,11 @@ impl LayoutState {
         let sidebar = self.workspace_sidebar
             && self.native_rack
             && self.tabs_visible
-            && area.width >= 124
-            && area.height >= 40;
+            && if desk {
+                area.width >= MIN_COLS + 24
+            } else {
+                area.width >= 124 && area.height >= 40
+            };
         let tab_rows = if self.tabs_visible && !sidebar {
             self.tab_rows
                 .clamp(1, area.height.saturating_sub(min_rows).saturating_add(1))
@@ -384,6 +405,7 @@ impl LayoutState {
             panes,
             status,
             audio_active: self.audio_active && self.preview_open,
+            desk: self.desk && self.native_rack,
             workspace_sidebar: self.workspace_sidebar
                 && tabs.is_some_and(|r| r.width < area.width && r.height > self.tab_rows),
             tabs,

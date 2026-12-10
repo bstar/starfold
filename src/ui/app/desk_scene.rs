@@ -17,6 +17,9 @@ const SPACE: u16 = 6;
 /// A push button's height wherever the rows leave room for it.
 const BUTTON: u16 = 22;
 
+/// A pane's title strip, however tall its row is.
+const STRIP: u16 = 24;
+
 /// A file list's row height in a preview tree, which has no cells to follow.
 const TREE_ROW: u16 = 20;
 /// One level of a tree's indentation.
@@ -74,7 +77,12 @@ impl Canvas<'_> {
     pub(super) fn strip_rect(&self) -> R {
         let (left, right) = self.sides();
         let (y, height) = self.band(self.rect.y + 1);
-        R::new(left, y.saturating_sub(1), right - left, height + 2)
+        R::new(
+            left,
+            y.saturating_sub(1),
+            right - left,
+            (height + 2).min(STRIP),
+        )
     }
 }
 
@@ -608,11 +616,17 @@ impl App {
             let under_menu = split.rule.y == rect.y + 3 && band_y + band_height > menu + 16;
             let (tool_y, tall, tool_rows) = if under_menu {
                 let space = band_y + band_height - menu;
-                let tall = BUTTON.min(space.saturating_sub(SPACE * 2));
+                // The buttons keep their height; a tight row gives up its
+                // margins first.
+                let tall = BUTTON.min(space.saturating_sub(4));
                 (menu + (space - tall) / 2, tall, (split.rule.y - 1, 2))
             } else {
-                let tall = band_height.saturating_sub(if band_height >= 20 { 3 } else { 1 });
-                (band_y, tall, (split.rule.y, 1))
+                let tall = BUTTON.min(band_height.saturating_sub(1));
+                (
+                    band_y + (band_height.saturating_sub(1) - tall) / 2,
+                    tall,
+                    (split.rule.y, 1),
+                )
             };
             let wide = |text: &str| desk::width(text, FONT, false) + 24;
             let mut tools = vec![
