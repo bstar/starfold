@@ -120,7 +120,21 @@ impl<'a> Canvas<'a> {
             false,
         );
     }
-    fn filename(&mut self, r: Rect, name: String, highlighted: bool) {
+    /// A small metadata cell, muted unless the row states another colour.
+    fn meta(&mut self, r: Rect, text: &str, color: Option<starcore::theme::color::Rgb>) {
+        let mut pixels = self.pixels(r);
+        pixels.x += 6;
+        pixels.width = pixels.width.saturating_sub(12);
+        rack::mono(
+            &mut self.surface,
+            pixels,
+            text,
+            color.unwrap_or(self.colors.muted),
+            11,
+            false,
+        );
+    }
+    fn filename(&mut self, r: Rect, name: String, highlighted: bool, selected: bool) {
         let mut px = self.pixels(r);
         px.x += 6;
         px.width = px.width.saturating_sub(12);
@@ -129,7 +143,9 @@ impl<'a> Canvas<'a> {
             &mut self.surface,
             px,
             name,
-            if highlighted {
+            if selected {
+                self.colors.selected_fg()
+            } else if highlighted {
                 self.colors.accent
             } else {
                 self.colors.foreground
@@ -164,8 +180,7 @@ impl<'a> Canvas<'a> {
         px.width = px.width.saturating_sub(4);
         px.height = px.height.saturating_sub(4);
         self.colors
-            .style()
-            .tool(&mut self.surface, px, label, "fold-control", pressed);
+            .control(&mut self.surface, px, label, "fold-control", pressed);
         self.hits.push((r, hit));
     }
     fn header_action(&mut self, r: Rect, label: &str, hit: RackHit, hotkeys: bool) {
@@ -553,35 +568,47 @@ impl App {
                                     r.width.saturating_sub(12),
                                     r.height.saturating_sub(4),
                                 ),
-                                &rack::hex(background.mix(p.accent, 0.05)),
-                                4,
+                                &rack::hex(match p.selection {
+                                    Some(color) => color,
+                                    None => background.mix(p.accent, 0.05),
+                                }),
+                                if p.square { 0 } else { 4 },
                             );
-                            c.surface.fill(
-                                R::new(
-                                    r.x + 6,
-                                    r.y + 2,
-                                    2.min(r.width),
-                                    r.height.saturating_sub(4),
-                                ),
-                                &rack::hex(p.accent),
-                                0,
-                            );
+                            if p.selection.is_none() {
+                                c.surface.fill(
+                                    R::new(
+                                        r.x + 6,
+                                        r.y + 2,
+                                        2.min(r.width),
+                                        r.height.saturating_sub(4),
+                                    ),
+                                    &rack::hex(p.accent),
+                                    0,
+                                );
+                            }
                         }
                         let text = R::new(r.x + 10, r.y, r.width.saturating_sub(20), r.height / 2);
                         rack::mono(
                             &mut c.surface,
                             text,
                             &item.label,
-                            if selected { p.foreground } else { p.muted },
-                            11,
+                            match (selected, p.selection) {
+                                (true, Some(_)) => p.selected_fg(),
+                                (true, None) => p.foreground,
+                                (false, _) => p.muted,
+                            },
+                            12,
                             selected,
                         );
                         rack::mono(
                             &mut c.surface,
                             R::new(text.x, r.y + r.height / 2, text.width, r.height / 2),
                             &item.location,
-                            p.muted,
-                            10,
+                            match (selected, p.selection) {
+                                (true, Some(_)) => p.selected_fg(),
+                                _ => p.muted,
+                            },
+                            11,
                             false,
                         );
                     } else {
@@ -643,8 +670,7 @@ impl App {
                             false,
                         );
                     } else {
-                        p.style()
-                            .tool(&mut c.surface, r, label, "workspace-layout", false);
+                        p.control(&mut c.surface, r, label, "workspace-layout", false);
                     }
                 }
                 Hit::New | Hit::Manage => {
@@ -667,8 +693,7 @@ impl App {
                             false,
                         );
                     } else {
-                        p.style()
-                            .tool(&mut c.surface, r, label, "workspace-control", false);
+                        p.control(&mut c.surface, r, label, "workspace-control", false);
                     }
                 }
                 _ => {}
@@ -962,30 +987,36 @@ impl App {
                 if selected {
                     c.fill(
                         Rect::new(list.x, y, list.width, 1),
-                        p.inset.mix(p.accent, 0.12),
+                        p.selected_bg(p.inset),
                     );
-                    let row = c.pixels(Rect::new(list.x, y, list.width, 1));
-                    c.surface.fill(
-                        R::new(row.x, row.y, 2.min(row.width), row.height),
-                        &rack::hex(p.accent),
-                        0,
-                    );
+                    if p.selection.is_none() {
+                        let row = c.pixels(Rect::new(list.x, y, list.width, 1));
+                        c.surface.fill(
+                            R::new(row.x, row.y, 2.min(row.width), row.height),
+                            &rack::hex(p.accent),
+                            0,
+                        );
+                    }
                 }
+                // Metadata on a solid selection takes the selection's text
+                // colour; the muted grey is chosen for the plain well.
+                let meta = (selected && p.selection.is_some()).then(|| p.selected_fg());
                 let icon = row.icon();
                 let marked = row.mark == panels::stack::Mark::Marked;
                 c.filename(
                     Rect::new(list.x, y, name_width, 1),
                     format!("{} {icon} {}", if marked { "■" } else { " " }, row.name),
                     selected || marked,
+                    selected,
                 );
                 if size_width > 0 {
-                    c.text(Rect::new(size_x, y, size_width, 1), &row.size, false, true);
+                    c.meta(Rect::new(size_x, y, size_width, 1), &row.size, meta);
                 }
                 if kind_width > 0 {
-                    c.text(Rect::new(kind_x, y, kind_width, 1), &row.ext, false, true);
+                    c.meta(Rect::new(kind_x, y, kind_width, 1), &row.ext, meta);
                 }
                 if time_width > 0 {
-                    c.text(Rect::new(time_x, y, time_width, 1), &row.time, false, true);
+                    c.meta(Rect::new(time_x, y, time_width, 1), &row.time, meta);
                 }
             }
             if view.loading || view.error.is_some() {

@@ -244,6 +244,9 @@ pub struct Theme {
     graphical_core: Core,
     #[cfg(feature = "terminal-graphics")]
     graphical_palette: starcore::native_surface::style::Palette,
+    /// `[graphical] selected`, only when the theme file states it.
+    #[cfg(feature = "terminal-graphics")]
+    graphical_selection: Option<Rgb>,
     #[cfg(feature = "terminal-graphics")]
     graphical_fold: Fold,
     #[cfg(feature = "terminal-graphics")]
@@ -261,7 +264,12 @@ impl Theme {
             crate::config::GraphicalPalette::Theme => self.graphical_palette,
         };
         if self.rack.style().palette != palette {
+            let square = self.rack.square;
             self.rack = super::rack::Colors::from_palette(palette);
+            self.rack.square = square;
+            if palette == self.graphical_palette {
+                self.rack.selection = self.graphical_selection;
+            }
             self.graphical_core = self.core.clone();
             self.rack.apply(&mut self.graphical_core);
             self.graphical_fold = Fold::derive(&self.graphical_core, &FoldColors::default(), None);
@@ -322,15 +330,22 @@ impl Resolve for Theme {
         });
         let fold = Fold::derive(&core, &stated, file.base16.as_ref());
         #[cfg(feature = "terminal-graphics")]
-        let graphical_palette = file
+        let stated_graphical = file
             .table::<GraphicalColors>("graphical")
             .unwrap_or_else(|error| {
                 tracing::warn!("{}: the [graphical] table was ignored: {error}", core.id);
                 GraphicalColors::default()
-            })
-            .apply(super::rack::Colors::palette(&core));
+            });
         #[cfg(feature = "terminal-graphics")]
-        let rack = super::rack::Colors::from_palette(graphical_palette);
+        let graphical_selection = stated_graphical.selected;
+        #[cfg(feature = "terminal-graphics")]
+        let graphical_palette = stated_graphical.apply(super::rack::Colors::palette(&core));
+        #[cfg(feature = "terminal-graphics")]
+        let mut rack = super::rack::Colors::from_palette(graphical_palette);
+        #[cfg(feature = "terminal-graphics")]
+        {
+            rack.selection = graphical_selection;
+        }
         #[cfg(feature = "terminal-graphics")]
         let mut graphical_core = core.clone();
         #[cfg(feature = "terminal-graphics")]
@@ -350,6 +365,8 @@ impl Resolve for Theme {
             cell_fold: fold.clone(),
             #[cfg(feature = "terminal-graphics")]
             graphical_palette,
+            #[cfg(feature = "terminal-graphics")]
+            graphical_selection,
             #[cfg(feature = "terminal-graphics")]
             graphical_core,
             #[cfg(feature = "terminal-graphics")]

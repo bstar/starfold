@@ -14,6 +14,11 @@ pub struct Colors {
     pub accent: Rgb,
     pub highlight: Rgb,
     pub shadow: Rgb,
+    /// Square panes ask for square controls and highlights as well.
+    pub square: bool,
+    /// The selection colour a theme's `[graphical]` table states outright.
+    /// Derived palettes keep the quiet accent tint.
+    pub selection: Option<Rgb>,
     shared: std::sync::Arc<starcore::native_surface::style::Style>,
     native_skins: bool,
 }
@@ -44,9 +49,60 @@ impl Colors {
             accent: rgb(&style.colors.accent),
             highlight: rgb(&style.colors.highlight),
             shadow: rgb(&style.colors.shadow),
+            square: false,
+            selection: None,
             shared: std::sync::Arc::new(style),
             native_skins: true,
         }
+    }
+
+    /// The fill behind the row or workspace under the cursor.
+    pub fn selected_bg(&self, on: Rgb) -> Rgb {
+        self.selection.unwrap_or_else(|| on.mix(self.accent, 0.12))
+    }
+
+    /// Text drawn on [`Self::selected_bg`]. A stated selection is a solid
+    /// colour, so its text takes whichever of black and white reads on it.
+    pub fn selected_fg(&self) -> Rgb {
+        match self.selection {
+            Some(bg) => bg.best_contrast_against(&[starcore::theme::WHITE, starcore::theme::BLACK]),
+            None => self.accent,
+        }
+    }
+
+    /// A toolbar button. Square panes get a square bevelled face; otherwise
+    /// CORE's shared rounded control.
+    pub fn control(&self, s: &mut Surface, rect: R, text: &str, action: &str, active: bool) {
+        if !self.square {
+            self.style().tool(s, rect, text, action, active);
+            return;
+        }
+        if rect.width < 4 || rect.height < 4 {
+            return;
+        }
+        // One-pixel bevel: lit from the top left, reversed while held down.
+        let (lit, dark) = if active {
+            (self.shadow, self.highlight)
+        } else {
+            (self.highlight, self.shadow)
+        };
+        let R { x, y, width: w, height: h } = rect;
+        s.fill(rect, &hex(if active { self.title } else { self.frame }), 0);
+        s.fill(R::new(x, y, w, 1), &hex(lit), 0);
+        s.fill(R::new(x, y, 1, h), &hex(lit), 0);
+        s.fill(R::new(x, y + h - 1, w, 1), &hex(dark), 0);
+        s.fill(R::new(x + w - 1, y, 1, h), &hex(dark), 0);
+        s.text_centered(
+            R::new(rect.x + 3, rect.y + u16::from(active), rect.width - 6.min(rect.width), rect.height),
+            text,
+            &hex(self.foreground),
+            12,
+            false,
+        );
+        s.hits.push(starcore::native_surface::HitRegion {
+            rect,
+            action: action.into(),
+        });
     }
 
     pub fn style(&self) -> &starcore::native_surface::style::Style {

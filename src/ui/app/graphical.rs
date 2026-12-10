@@ -1596,6 +1596,7 @@ impl Controller for App {
             .set_graphical_palette(self.cfg.ui.graphical_palette);
         self.theme.set_graphical(!state.cell_mode);
         self.theme.rack.set_native_skins(state.skin_mode);
+        self.theme.rack.square = self.cfg.ui.pane_radius() == 0;
         let _chrome = starcore::chrome::frame::padding_scope(state.padded_chrome);
         if let Some((height, rows)) = state.preserved_preview.take() {
             self.layout.native_preview_rows = Some(
