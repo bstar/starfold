@@ -231,9 +231,8 @@ pub(super) fn pane(
         if word == panels::Word::Close {
             // Flush right, where a window's own close box sits, rather than
             // centred in the cell word's slot; the pixel hit follows it.
-            let side = d.close_side(tall, strip.height);
-            let x = (strip.x + strip.width).saturating_sub(side + 4);
-            let close = R::new(x, strip.y + (strip.height - side) / 2, side, side);
+            let x = (strip.x + strip.width).saturating_sub(tall + 4);
+            let close = R::new(x, top, tall, tall);
             let close = d.close(&mut c.surface, close);
             c.surface.hits.push(starcore::native_surface::HitRegion {
                 rect: close,

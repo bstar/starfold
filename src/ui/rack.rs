@@ -184,11 +184,6 @@ impl Colors {
         }
     }
 
-    /// The frontend draws CORE bitmaps.
-    pub fn native_skins(&self) -> bool {
-        self.native_skins
-    }
-
     pub fn set_native_skins(&mut self, supported: bool) {
         if self.native_skins != supported {
             self.shared =
