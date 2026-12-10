@@ -1017,7 +1017,9 @@ fn native_tree_surface(
 ) -> (starcore::native_surface::Surface, usize, usize) {
     use starcore::native_surface::{Metrics, PixelRect as R, Primitive, Surface};
     let (width, height) = size;
-    let font = Metrics::from_cell(cell.0, cell.1).font;
+    // The file list above is drawn at twelve pixels; a tree that followed the
+    // terminal's cell size would be visibly larger than the list it previews.
+    let font = Metrics::from_cell(cell.0, cell.1).font.min(12);
     let row_height = ((f32::from(font) * 1.2).ceil() as u16 + 1).max(1);
     let visible = usize::from(height / row_height).clamp(1, 128);
     let scroll = scroll.min(rows.len().saturating_sub(visible));
@@ -6954,7 +6956,7 @@ mod tests {
             })
             .collect();
         assert_eq!(stems[0].y + stems[0].height, stems[1].y);
-        assert_eq!(stems[0].height, 17);
+        assert_eq!(stems[0].height, 16);
         let (surface, scroll, _) =
             native_tree_surface(&rows, usize::MAX, (300, 34), (8, 18), &theme);
         assert_eq!(scroll, 1);

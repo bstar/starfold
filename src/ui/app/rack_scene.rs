@@ -280,6 +280,12 @@ pub(super) fn pane(
             if text.is_empty() {
                 continue;
             }
+            // A directory tree is drawn over these rows by its own native
+            // surface. Shaping the cell branches as text as well leaves
+            // stray strokes beside the drawn ones.
+            if text.trim_start().starts_with(['│', '├', '└', '─']) {
+                continue;
+            }
             let column = if title.starts_with("PREVIEW") && span.y == panels::preview::body(rect).y
             {
                 // Cell-aligned metadata can otherwise receive a tiny native
