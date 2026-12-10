@@ -179,7 +179,7 @@ impl<'a> Canvas<'a> {
             pixels,
             label,
             &rack::hex(self.colors.muted),
-            10,
+            super::graphical::NAV_TEXT,
             false,
         );
         if let RackHit::Word(word) = hit {
@@ -343,7 +343,7 @@ pub(super) fn pane(
                 pixels,
                 word.word(),
                 &rack::hex(colors.muted),
-                10,
+                super::graphical::NAV_TEXT,
                 false,
             );
             native_mnemonic(

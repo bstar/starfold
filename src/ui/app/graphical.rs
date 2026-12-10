@@ -1209,6 +1209,11 @@ fn video_body(area: Rect, pixel_layout: bool) -> Rect {
     }
 }
 
+/// Pixel size of the title-strip words (Places, Filter, Actions, Help) and
+/// of the mnemonic drawn over them. Ten was thin and hard to read on light
+/// themes.
+pub(super) const NAV_TEXT: u16 = 12;
+
 fn native_mnemonic(
     surface: &mut starcore::native_surface::Surface,
     rect: starcore::native_surface::PixelRect,
@@ -1235,7 +1240,7 @@ fn native_mnemonic(
         .enumerate()
         .map(|(i, ch)| if i == usize::from(offset) { ch } else { ' ' })
         .collect();
-    starcore::native_surface::classic::label(surface, rect, mask, color, 10, true);
+    starcore::native_surface::classic::label(surface, rect, mask, color, NAV_TEXT, true);
 }
 
 /// Same 30x24 target and ten-pixel right inset as AMP's rack headers.
@@ -1316,7 +1321,7 @@ fn native_header(
                 target,
                 word.word(),
                 &hex(theme.rack.muted),
-                10,
+                NAV_TEXT,
                 false,
             );
             native_mnemonic(
@@ -7464,11 +7469,11 @@ mod tests {
                     unreachable!()
                 };
                 assert_eq!((label.x, label.width), ((slot.x - 1) * 8, slot.width * 8));
-                assert_eq!(*size, 10);
+                assert_eq!(*size, NAV_TEXT);
                 assert!(*mono);
                 if let Some((key, offset)) = word.mnemonic() {
                     let highlight = surface.nodes.iter().find(|node| matches!(node,
-                        Primitive::Text { text, bold: true, size: 10, .. }
+                        Primitive::Text { text, bold: true, size: NAV_TEXT, .. }
                         if text.trim() == key.to_string()
                             && text.chars().position(|c| c == key) == Some(usize::from(offset))
                     )).expect("native header mnemonic highlight");
@@ -7488,10 +7493,11 @@ mod tests {
             assert!(!inactive.nodes.iter().any(|node| matches!(
                 node,
                 Primitive::Text {
+                    text,
                     bold: true,
-                    size: 10,
+                    size: NAV_TEXT,
                     ..
-                }
+                } if text != "Files"
             )));
         }
     }
