@@ -231,12 +231,12 @@ pub(super) fn pane(
             let side = d.close_side(tall, strip.height);
             let x = (strip.x + strip.width).saturating_sub(side + 4);
             let close = R::new(x, strip.y + (strip.height - side) / 2, side, side);
-            d.close(&mut c.surface, close);
+            let close = d.close(&mut c.surface, close);
             c.surface.hits.push(starcore::native_surface::HitRegion {
                 rect: close,
                 action: "close".into(),
             });
-            limit = x;
+            limit = close.x;
         } else {
             let label = word.word();
             let text = desk::width(&label, FONT, false);

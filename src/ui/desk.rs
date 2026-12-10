@@ -323,8 +323,9 @@ impl Desk {
     /// A close box. Under one of our window managers it is that window
     /// manager's own, the one on every title bar, centred in `r` at its
     /// own size; elsewhere, or where it would not fit, a button with an X.
-    pub fn close(&self, s: &mut Surface, r: R) {
-        self.close_with(s, r, wm_close().filter(|_| self.skins));
+    /// Returns the box as drawn, which the X may widen by a pixel.
+    pub fn close(&self, s: &mut Surface, r: R) -> R {
+        self.close_with(s, r, wm_close().filter(|_| self.skins))
     }
 
     /// The side of a close box drawn `want` pixels high where there are
@@ -334,7 +335,7 @@ impl Desk {
         close_side(want, room, wm_close().filter(|_| self.skins))
     }
 
-    fn close_with(&self, s: &mut Surface, r: R, art: Option<&WmClose>) {
+    fn close_with(&self, s: &mut Surface, r: R, art: Option<&WmClose>) -> R {
         if let Some(art) = art.filter(|a| a.width <= r.width && a.height <= r.height) {
             s.assets.insert(art.asset.clone(), Some(art.png.clone()));
             s.nodes.push(Primitive::Sprite {
@@ -349,26 +350,31 @@ impl Desk {
                 insets: None,
                 tint: None,
             });
-            return;
+            return r;
         }
+        // A crisp X of two-pixel strokes, `n` rows tall and one pixel wider,
+        // centred on the face. A face's sides lose the same inset, so a
+        // square box gets a face of the wrong parity across: such a box is
+        // drawn a pixel wider, to the left, so the X sits exactly mid-face.
+        let r = if r.width % 2 == r.height % 2 && r.x > 0 {
+            R::new(r.x - 1, r.y, r.width + 1, r.height)
+        } else {
+            r
+        };
         let face = self.button_face(s, r, false);
-        let side = face.width.min(face.height).saturating_sub(4).min(8);
-        if side < 3 {
-            return;
+        let margin = (face.height / 5).max(2);
+        let n = face.height.saturating_sub(margin * 2).min(face.width.saturating_sub(margin * 2 + 1));
+        if n < 3 {
+            return r;
         }
-        let x = face.x + (face.width - side) / 2;
-        let y = face.y + (face.height - side) / 2;
-        for points in [
-            vec![[0, 0], [side - 1, side - 1]],
-            vec![[side - 1, 0], [0, side - 1]],
-        ] {
-            s.nodes.push(Primitive::Path {
-                rect: R::new(x, y, side, side),
-                points,
-                color: hex(self.ink),
-                width: 2,
-            });
+        let x = face.x + (face.width - (n + 1)) / 2;
+        let y = face.y + (face.height - n) / 2;
+        let ink = hex(self.ink);
+        for i in 0..n {
+            s.fill(R::new(x + i, y + i, 2, 1), &ink, 0);
+            s.fill(R::new(x + n - 1 - i, y + i, 2, 1), &ink, 0);
         }
+        r
     }
 
     /// The design's folder, sixteen by fourteen: a flat tabbed outline. It
@@ -1006,12 +1012,43 @@ mod tests {
         assert_eq!(close_side(10, 12, Some(&close)), 10);
         assert_eq!(close_side(10, 24, None), 10);
 
-        // Too small a box, or no window manager's: the X.
-        for (r, art) in [(R::new(70, 10, 12, 12), Some(&close)), (R::new(70, 10, 22, 22), None)] {
-            let mut s = Surface::new(100, 60, hex(d.face)).with_bundled_ui_text();
-            d.close_with(&mut s, r, art);
-            assert!(sprites(&s).is_empty());
-            assert_eq!(paths(&s), 2);
+        // Too small a box, or no window manager's: the X, exactly centred
+        // on the button's face in either chrome.
+        for chrome in [Chrome::Warp, Chrome::Nextstep] {
+            let d = desk(chrome);
+            for (r, art) in [
+                (R::new(70, 10, 12, 12), Some(&close)),
+                (R::new(70, 10, 18, 18), None),
+                (R::new(70, 10, 17, 17), None),
+                (R::new(70, 10, 18, 17), None),
+            ] {
+                let mut s = Surface::new(100, 60, hex(d.face)).with_bundled_ui_text();
+                let drawn = d.close_with(&mut s, r, art);
+                assert!(sprites(&s).is_empty());
+                assert_eq!(paths(&s), 0);
+                assert_eq!(drawn.x + drawn.width, r.x + r.width, "the right edge stays put");
+                let mut probe = Surface::new(100, 60, hex(d.face));
+                let face = d.button_face(&mut probe, drawn, false);
+                let ink: Vec<R> = s
+                    .nodes
+                    .iter()
+                    .filter_map(|n| match n {
+                        Primitive::Fill { rect, color, .. }
+                            if *color == hex(d.ink) && rect.width == 2 && rect.height == 1 =>
+                        {
+                            Some(*rect)
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                assert!(!ink.is_empty(), "{chrome:?} {r:?}");
+                let left = ink.iter().map(|r| r.x).min().unwrap();
+                let right = ink.iter().map(|r| r.x + r.width).max().unwrap();
+                let top = ink.iter().map(|r| r.y).min().unwrap();
+                let bottom = ink.iter().map(|r| r.y + 1).max().unwrap();
+                assert_eq!(left - face.x, face.x + face.width - right, "{chrome:?} {r:?} across");
+                assert_eq!(top - face.y, face.y + face.height - bottom, "{chrome:?} {r:?} down");
+            }
         }
     }
 }
