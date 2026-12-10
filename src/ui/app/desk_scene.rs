@@ -6,7 +6,16 @@
 //! list rows stay on the cell rows `panels::stack::split` gives, and every
 //! control's pixel box is turned into the cells that cover it for its hit.
 use super::*;
-use crate::ui::desk::{self, Desk, FONT, GUTTER, MENU, SMALL};
+use crate::ui::desk::{self, Desk, FONT, MENU, SMALL};
+
+/// The margin the desktop keeps around its controls and inside its wells:
+/// the window's edge to a control, a well's bevel to its text.
+const PAD: u16 = 10;
+/// The space between two controls in a row, and between a toolbar and the
+/// list under it.
+const SPACE: u16 = 6;
+/// A push button's height wherever the rows leave room for it.
+const BUTTON: u16 = 24;
 
 /// A file list's row height in a preview tree, which has no cells to follow.
 const TREE_ROW: u16 = 20;
@@ -47,9 +56,17 @@ impl Canvas<'_> {
         (left, right.max(left))
     }
 
-    fn push_button(&mut self, d: &Desk, px: R, text: &str, hit: RackHit, pressed: bool, row: u16) {
+    fn push_button(
+        &mut self,
+        d: &Desk,
+        px: R,
+        text: &str,
+        hit: RackHit,
+        pressed: bool,
+        (row, rows): (u16, u16),
+    ) {
         d.button(&mut self.surface, px, text, pressed);
-        let cells = self.cells(px, row, 1);
+        let cells = self.cells(px, row, rows);
         self.hits.push((cells, hit));
     }
 
@@ -83,7 +100,7 @@ fn menu_bar(
     let width = c.surface.width;
     let text = menu.saturating_sub(2);
     if left {
-        let mut x = 8u16;
+        let mut x = PAD;
         for (label, hit) in [
             ("Places", RackHit::Word(panels::Word::Places)),
             ("Filter", RackHit::Word(panels::Word::Filter)),
@@ -109,8 +126,8 @@ fn menu_bar(
     if right {
         let (_, edge) = c.sides();
         let w = desk::width("Help", FONT, false);
-        if edge > w + 8 {
-            let x = edge - w - 6;
+        if edge > w + PAD {
+            let x = edge - w - 2;
             d.menu_word(&mut c.surface, (x, 0), text, "Help", None, d.ink);
             let cells = c.cells(R::new(x.saturating_sub(6), 0, w + 12, text), c.rect.y, rows);
             c.hits.push((cells, RackHit::Action(Action::Help)));
@@ -168,7 +185,7 @@ pub(super) fn pane(
         .map(|(_, slot)| c.pixels(*slot).x)
         .min()
         .unwrap_or(strip.x + strip.width);
-    let reserve = (strip.x + strip.width).saturating_sub(first);
+    let reserve = (strip.x + strip.width).saturating_sub(first.saturating_sub(SPACE + 4));
     d.strip(
         &mut c.surface,
         strip,
@@ -176,30 +193,47 @@ pub(super) fn pane(
         focused,
         reserve,
     );
-    let ink = if focused { d.title_ink } else { d.ink };
-    for (word, slot) in slots {
+    // A strip's words are small buttons on it, as a window's own are.
+    let tall = strip.height.saturating_sub(6).max(8);
+    let top = strip.y + (strip.height - tall) / 2;
+    let mut limit = strip.x + strip.width;
+    for (word, slot) in slots.into_iter().rev() {
         let px = c.pixels(slot);
         if word == panels::Word::Close {
-            let side = 16.min(strip.height.saturating_sub(4));
-            let x = (px.x + px.width.saturating_sub(side) / 2)
-                .min((strip.x + strip.width).saturating_sub(side + 3));
-            d.close(
-                &mut c.surface,
-                R::new(x, strip.y + (strip.height - side) / 2, side, side),
-            );
+            let x = (px.x + px.width.saturating_sub(tall) / 2)
+                .min((strip.x + strip.width).saturating_sub(tall + 4));
+            d.close(&mut c.surface, R::new(x, top, tall, tall));
+            limit = x;
         } else {
+            let label = word.word();
+            let text = desk::width(&label, FONT, false);
+            // The slot's cells, opened out to hold the label and its bevel
+            // without running into the button on its right.
+            let grow = (text + 14).saturating_sub(px.width).div_ceil(2).max(3);
+            let x = px.x.saturating_sub(grow).max(strip.x + 2);
+            let end = (px.x + px.width + grow).min(limit.saturating_sub(2));
+            if end < x + 12 {
+                continue;
+            }
+            let face = d.button_face(&mut c.surface, R::new(x, top, end - x, tall), false);
             let mnemonic = word.mnemonic().filter(|_| hotkeys).map(|(_, index)| index);
             d.menu_word(
                 &mut c.surface,
-                (px.x, strip.y),
-                strip.height,
-                &word.word(),
+                (
+                    face.x + face.width.saturating_sub(text) / 2,
+                    face.y.saturating_sub(1),
+                ),
+                face.height + 1,
+                &label,
                 mnemonic,
-                ink,
+                d.ink,
             );
+            limit = x;
         }
     }
-    if rect.width > 4 && rect.height > 4 {
+    // AMP paints its own cabinet; it stands on the window face, not in a well.
+    let player = title.starts_with("STAR/AMP");
+    if rect.width > 4 && rect.height > 4 && !player {
         let (top, _) = c.band(rect.y + 3);
         let well = R::new(
             left,
@@ -263,12 +297,19 @@ pub(super) fn pane(
             } else {
                 column + lead as u16
             };
-            let px = clip(c.pixels(Rect::new(
+            let mut px = c.pixels(Rect::new(
                 column,
                 span.y,
                 body.right().saturating_sub(column),
                 1,
-            )));
+            ));
+            // Cells start one column in; the rest of the margin is pixels.
+            let cell_inset = px.x.saturating_sub(inner.x);
+            let shift = PAD.saturating_sub(cell_inset.min(PAD)).min(px.width);
+            px.x += shift;
+            px.width -= shift;
+            px.y += SPACE / 2;
+            let px = clip(px);
             labels.push((
                 px,
                 text.trim_start_matches(' '),
@@ -315,7 +356,9 @@ pub(in crate::ui::app) fn tree(
     let mut s = Surface::new(width, height, rack::hex(d.field)).with_bundled_ui_text();
     let line_color = rack::hex(d.shadow);
     // Dots cost a node each; a deep, tall tree falls back to solid lines
-    // rather than run past the surface's node limit.
+    // rather than run past the surface's node limit. Every row still to come
+    // needs its icon, its name and a solid line for each level.
+    let budget = 4000usize.saturating_sub(visible * 20);
     let stroke = |s: &mut Surface, x: u16, y: u16, len: u16, vertical: bool| {
         if x >= width || y >= height {
             return;
@@ -325,7 +368,7 @@ pub(in crate::ui::app) fn tree(
         } else {
             len.min(width - x)
         };
-        if s.nodes.len() > 3000 {
+        if s.nodes.len() > budget {
             let rect = if vertical {
                 R::new(x, y, 1, len)
             } else {
@@ -351,7 +394,7 @@ pub(in crate::ui::app) fn tree(
         }
         let chars: Vec<char> = line.chars().collect();
         let mut at = 0;
-        let mut x = 4u16;
+        let mut x = SPACE;
         let mut branched = false;
         while !branched && at + 4 <= chars.len() {
             let group: String = chars[at..at + 4].iter().collect();
@@ -379,7 +422,7 @@ pub(in crate::ui::app) fn tree(
             // A notice or "Empty directory": words, not an entry.
             desk::label(
                 &mut s,
-                R::new(8.min(width), y, width.saturating_sub(16), TREE_ROW),
+                R::new(PAD.min(width), y, width.saturating_sub(PAD * 2), TREE_ROW),
                 rest.trim(),
                 d.dim,
                 FONT,
@@ -496,7 +539,7 @@ impl App {
                 &d,
                 menu,
                 hotkeys,
-                3,
+                2,
                 pane == 0 && !regions.workspace_sidebar,
                 pane + 1 == panes,
             );
@@ -528,9 +571,19 @@ impl App {
             }
 
             // The toolbar: Up, the path in a sunken field, then the actions.
-            let (tool_y, tool_height) = c.band(split.rule.y);
-            let tall = tool_height.saturating_sub(if tool_height >= 20 { 3 } else { 1 });
-            let wide = |text: &str| desk::width(text, FONT, false) + 20;
+            let (band_y, band_height) = c.band(split.rule.y);
+            // Directly under the menu bar the toolbar is centred between its
+            // groove and the list, whatever the rows' own heights are.
+            let under_menu = split.rule.y == rect.y + 3 && band_y + band_height > menu + 16;
+            let (tool_y, tall, tool_rows) = if under_menu {
+                let space = band_y + band_height - menu;
+                let tall = BUTTON.min(space.saturating_sub(SPACE * 2));
+                (menu + (space - tall) / 2, tall, (split.rule.y - 1, 2))
+            } else {
+                let tall = band_height.saturating_sub(if band_height >= 20 { 3 } else { 1 });
+                (band_y, tall, (split.rule.y, 1))
+            };
+            let wide = |text: &str| desk::width(text, FONT, false) + 24;
             let mut tools = vec![
                 ("Yank", RackHit::Pane(pane, Action::Yank), false),
                 ("Paste", RackHit::Pane(pane, Action::Paste), false),
@@ -543,9 +596,9 @@ impl App {
             ];
             let up = wide("Up");
             let span = |tools: &[(&str, RackHit, bool)]| -> u16 {
-                tools.iter().map(|(text, _, _)| wide(text) + 4).sum()
+                tools.iter().map(|(text, _, _)| wide(text) + SPACE).sum()
             };
-            while !tools.is_empty() && left + up + 4 + 140 + span(&tools) > right {
+            while !tools.is_empty() && left + up + SPACE + 140 + span(&tools) > right {
                 tools.pop();
             }
             c.push_button(
@@ -554,15 +607,15 @@ impl App {
                 "Up",
                 RackHit::Pane(pane, Action::Pop),
                 false,
-                split.rule.y,
+                tool_rows,
             );
             let field = R::new(
-                left + up + 4,
+                left + up + SPACE,
                 tool_y,
-                right.saturating_sub(left + up + 4 + span(&tools)),
+                right.saturating_sub(left + up + SPACE + span(&tools)),
                 tall,
             );
-            let mut x = field.x + field.width + 4;
+            let mut x = field.x + field.width + SPACE;
             for (text, hit, pressed) in tools {
                 c.push_button(
                     &d,
@@ -570,15 +623,15 @@ impl App {
                     text,
                     hit,
                     pressed,
-                    split.rule.y,
+                    tool_rows,
                 );
-                x += wide(text) + 4;
+                x += wide(text) + SPACE;
             }
             d.sink(&mut c.surface, field, d.field);
             let inner = R::new(
-                field.x + 6,
+                field.x + PAD - 2,
                 field.y + 1,
-                field.width.saturating_sub(12),
+                field.width.saturating_sub(PAD * 2 - 4),
                 field.height.saturating_sub(2),
             );
             let path = if self.commander {
@@ -612,7 +665,7 @@ impl App {
                     FONT,
                     false,
                 );
-                let cells = c.cells(field, split.rule.y, 1);
+                let cells = c.cells(field, tool_rows.0, tool_rows.1);
                 c.hits.push((cells, RackHit::Word(panels::Word::Filter)));
             } else {
                 let area = c.cells(field, split.rule.y, 1);
@@ -633,7 +686,11 @@ impl App {
                         FONT,
                         current,
                     );
-                    let cells = c.cells(R::new(x, field.y, w, field.height), split.rule.y, 1);
+                    let cells = c.cells(
+                        R::new(x, field.y, w, field.height),
+                        tool_rows.0,
+                        tool_rows.1,
+                    );
                     breadcrumb_hits.push((cells, pane, target.clone()));
                     x += w;
                     if index + 1 < crumbs.len() && label != "/" && x + 14 <= end {
@@ -756,7 +813,7 @@ impl App {
                     continue;
                 }
                 d.raise(&mut c.surface, R::new(x, head_y, w, head_height));
-                let text_rect = R::new(x + 8, head_y, w.saturating_sub(16), head_height);
+                let text_rect = R::new(x + PAD, head_y, w.saturating_sub(PAD * 2), head_height);
                 if right_aligned {
                     desk::label_right(&mut c.surface, text_rect, text, d.ink, FONT, false);
                 } else {
@@ -790,14 +847,14 @@ impl App {
                 if h >= 14 {
                     let icon_y = y + (h - 14) / 2;
                     if row.kind == Kind::Dir {
-                        d.folder(&mut c.surface, x0 + 6, icon_y);
+                        d.folder(&mut c.surface, x0 + PAD, icon_y);
                     } else {
-                        d.document(&mut c.surface, x0 + 6, icon_y);
+                        d.document(&mut c.surface, x0 + PAD, icon_y);
                     }
                 }
                 desk::label(
                     &mut c.surface,
-                    R::new(x0 + 28, y, name_width.saturating_sub(34), h),
+                    R::new(x0 + PAD + 24, y, name_width.saturating_sub(PAD + 30), h),
                     row.name.trim_end_matches('/'),
                     ink,
                     FONT,
@@ -806,7 +863,7 @@ impl App {
                 if size_width > 0 {
                     desk::label_right(
                         &mut c.surface,
-                        R::new(size_x + 8, y, size_width - 16, h),
+                        R::new(size_x + PAD, y, size_width - PAD * 2, h),
                         row.size.as_str(),
                         meta,
                         FONT,
@@ -816,7 +873,7 @@ impl App {
                 if time_width > 0 {
                     desk::label(
                         &mut c.surface,
-                        R::new(time_x + 8, y, time_width - 12, h),
+                        R::new(time_x + PAD, y, time_width - PAD - 4, h),
                         row.time.as_str(),
                         meta,
                         FONT,
@@ -826,7 +883,7 @@ impl App {
                 if kind_width > 0 {
                     desk::label(
                         &mut c.surface,
-                        R::new(kind_x + 8, y, kind_width - 12, h),
+                        R::new(kind_x + PAD, y, kind_width - PAD - 4, h),
                         row.ext.as_str(),
                         meta,
                         FONT,
@@ -879,13 +936,15 @@ impl App {
         let mut c = Canvas::new(rect, cell, &palette, &scene.placements);
         let (width, height) = (c.surface.width, c.surface.height);
         menu_bar(&mut c, &d, menu, hotkeys, 1, true, false);
-        let x = 8.min(width);
-        let edge = width.saturating_sub(GUTTER);
+        let x = PAD.min(width);
+        // The surface already ends a gutter short of the panes, which keep a
+        // cell of their own clear: the column runs to its edge.
+        let edge = width;
         let (first, _) = c.band(rect.y + 2);
         if first > menu + 10 {
             desk::label(
                 &mut c.surface,
-                R::new(x, menu, edge.saturating_sub(x), first - menu - 2),
+                R::new(x + 1, menu, edge.saturating_sub(x + 1), first - menu - 2),
                 "Workspaces",
                 d.ink,
                 FONT,
@@ -935,7 +994,12 @@ impl App {
                         (d.ink, d.dim)
                     };
                     let half = r.height / 2;
-                    let text = R::new(inner.x + 7, r.y + 2, inner.width.saturating_sub(14), half);
+                    let text = R::new(
+                        inner.x + PAD - 2,
+                        r.y + 2,
+                        inner.width.saturating_sub(PAD * 2 - 4),
+                        half,
+                    );
                     desk::label(&mut c.surface, text, item.label.as_str(), ink, FONT, true);
                     desk::label(
                         &mut c.surface,
@@ -961,11 +1025,11 @@ impl App {
                 }
                 Hit::New | Hit::Manage => {
                     let tall = 22.min(r.height);
-                    let half = edge.saturating_sub(x + 4) / 2;
+                    let half = edge.saturating_sub(x + SPACE) / 2;
                     let (bx, text) = if matches!(hit, Hit::New) {
                         (x, "New")
                     } else {
-                        (x + half + 4, "Manage")
+                        (edge - half, "Manage")
                     };
                     d.button(&mut c.surface, R::new(bx, r.y + 3, half, tall), text, false);
                 }
@@ -1050,7 +1114,7 @@ impl App {
             d.sink(&mut c.surface, rect, d.face);
             desk::label(
                 &mut c.surface,
-                R::new(x + 7, y, w.saturating_sub(12), tall),
+                R::new(x + PAD - 2, y, w.saturating_sub(PAD * 2 - 4), tall),
                 text,
                 ink,
                 FONT,
@@ -1061,10 +1125,10 @@ impl App {
                 c.hits.push((cells, hit));
             }
         };
-        let mode_width = desk::width("RIGHT", FONT, true) + 18;
-        let mut x = 4u16;
+        let mode_width = desk::width("RIGHT", FONT, true) + PAD * 2;
+        let mut x = PAD;
         field(&mut c, x, mode_width, mode, d.ink, true, None);
-        x += mode_width + 2;
+        x += mode_width + 3;
         // The right-hand fields give way, last first, before the message does.
         let mut tail: Vec<(String, Option<RackHit>)> = vec![(entries, None)];
         if let Some(free) = free {
@@ -1073,14 +1137,16 @@ impl App {
         tail.push(("b Places".into(), Some(RackHit::Word(panels::Word::Places))));
         tail.push(("/ Filter".into(), Some(RackHit::Word(panels::Word::Filter))));
         tail.push(("? Help".into(), Some(RackHit::Action(Action::Help))));
-        let wide = |text: &str| desk::width(text, FONT, false) + 18;
+        let wide = |text: &str| desk::width(text, FONT, false) + PAD * 2;
         let span = |tail: &[(String, Option<RackHit>)]| -> u16 {
-            tail.iter().map(|(text, _)| wide(text) + 2).sum()
+            tail.iter().map(|(text, _)| wide(text) + 3).sum()
         };
-        while !tail.is_empty() && x + 160 + span(&tail) + 4 > width {
+        // The last field ends a margin short of the window's edge.
+        let end = width.saturating_sub(PAD - 3);
+        while !tail.is_empty() && x + 160 + span(&tail) > end {
             tail.pop();
         }
-        let message_width = width.saturating_sub(x + span(&tail) + 4);
+        let message_width = end.saturating_sub(x + span(&tail));
         field(
             &mut c,
             x,
@@ -1090,11 +1156,11 @@ impl App {
             false,
             progress.then_some(RackHit::Action(Action::FocusOperations)),
         );
-        x += message_width + 2;
+        x += message_width + 3;
         for (text, hit) in tail {
             let w = wide(&text);
             field(&mut c, x, w, &text, d.ink, false, hit);
-            x += w + 2;
+            x += w + 3;
         }
         let mut hits = vec![];
         c.finish(scene, &mut hits);

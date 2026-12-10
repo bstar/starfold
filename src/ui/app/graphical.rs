@@ -141,7 +141,7 @@ fn pixel_placements(
     // Desktop chrome draws its own bevels and wants them close together; the
     // rack's roomier insets would leave bands of bare window face.
     let (inset, gap, sidebar, status) = if desk {
-        (4, crate::ui::desk::GUTTER, crate::ui::desk::SIDEBAR, 26)
+        (4, crate::ui::desk::GUTTER, crate::ui::desk::SIDEBAR, 28)
     } else {
         (metrics.inset, metrics.gap, 164, 28)
     };
@@ -4382,11 +4382,14 @@ impl App {
                     self.theme.accent.g,
                     self.theme.accent.b,
                 ],
-                selected: [
-                    self.theme.row_selected_bg.r,
-                    self.theme.row_selected_bg.g,
-                    self.theme.row_selected_bg.b,
-                ],
+                selected: {
+                    // The chosen row's label is drawn in `fg`; a desktop's
+                    // dark selection is lightened until that reads.
+                    let c = self.theme.rack.desk().map_or(self.theme.row_selected_bg, |d| {
+                        d.field.mix(d.title, 0.2)
+                    });
+                    [c.r, c.g, c.b]
+                },
                 border: [
                     self.theme.border.r,
                     self.theme.border.g,
@@ -4470,6 +4473,7 @@ impl App {
         rect.y += rect.height - if controls_rect.is_some() { 3 } else { 1 };
         rect.height = 1;
         let spinner = self.reading_spinner();
+        let desk = self.theme.rack.desk();
         let state = self.graphical.as_mut().unwrap();
         state.video_timeline = Some(rect);
         let position = state.video_scrub.as_ref().map_or_else(
@@ -4560,13 +4564,33 @@ impl App {
                 ch.max(1),
                 hex(self.theme.panel_bg),
             );
-            surface.text(
-                starcore::native_surface::PixelRect::new(0, 0, surface.width, surface.height),
-                starcore::text::truncate(&text, usize::from(info.width)),
-                &hex(self.theme.dim),
-                starcore::native_surface::Metrics::from_cell(cw, ch).font,
-                false,
-            );
+            if let Some(d) = desk {
+                // The desktop's own face and size, in from the well's edge
+                // as far as the transport's first button.
+                surface = surface.with_bundled_ui_text();
+                let (width, height) = (surface.width, surface.height);
+                crate::ui::desk::label(
+                    &mut surface,
+                    starcore::native_surface::PixelRect::new(
+                        4,
+                        0,
+                        width.saturating_sub(8),
+                        height,
+                    ),
+                    text.as_str(),
+                    d.dim,
+                    crate::ui::desk::FONT,
+                    false,
+                );
+            } else {
+                surface.text(
+                    starcore::native_surface::PixelRect::new(0, 0, surface.width, surface.height),
+                    starcore::text::truncate(&text, usize::from(info.width)),
+                    &hex(self.theme.dim),
+                    starcore::native_surface::Metrics::from_cell(cw, ch).font,
+                    false,
+                );
+            }
             scene.components.push(Component::Surface {
                 rect: info.into(),
                 surface,
@@ -4585,9 +4609,12 @@ impl App {
                     bg: rgb(self.theme.panel_bg),
                     fg: rgb(self.theme.panel_fg),
                     muted: rgb(self.theme.dim),
-                    accent: rgb(self.theme.accent),
-                    selected: rgb(self.theme.row_selected_bg),
-                    border: rgb(self.theme.border),
+                    accent: rgb(desk.map_or(self.theme.accent, |d| d.title)),
+                    // CORE draws its labels in `fg` on `selected`: a desktop's
+                    // dark selection would swallow them, so its buttons take
+                    // the window face instead.
+                    selected: rgb(desk.map_or(self.theme.row_selected_bg, |d| d.face)),
+                    border: rgb(desk.map_or(self.theme.border, |d| d.shadow)),
                     error: rgb(self.theme.error),
                 },
                 playing: state
@@ -4605,16 +4632,20 @@ impl App {
                 entries: vec![],
                 selected: 0,
                 title: String::new(),
-                font: (ch * 84 / 100).max(10),
+                font: desk.map_or((ch * 84 / 100).max(10), |_| crate::ui::desk::FONT),
             };
             let controls = state
                 .video_controls
                 .get_or_insert_with(crate::video_transport::Client::new);
-            if let Some(surface) = controls.render(request.clone()) {
+            if let Some(mut surface) = controls.render(request.clone()) {
                 if state.cell_mode {
                     if let Some(cells) = controls.cells(&request) {
                         transport_cell_spans(scene, controls_rect, &cells);
                     }
+                }
+                if let Some(d) = desk {
+                    surface = surface.with_bundled_ui_text();
+                    d.dress_transport(&mut surface, &hex(d.title));
                 }
                 scene.components.push(Component::Surface {
                     rect: controls_rect.into(),

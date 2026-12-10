@@ -23,7 +23,7 @@ pub const FONT: u16 = 13;
 pub const SMALL: u16 = 12;
 /// The menu bar's height. The sidebar and the file pane both draw a piece of
 /// it, so its groove has to land on the same pixel row in each.
-pub const MENU: u16 = 24;
+pub const MENU: u16 = 22;
 /// The workspace column's width, and the strip of window face between it and
 /// the panes. The column's surface covers both, so the menu bar's groove runs
 /// unbroken into the file pane.
@@ -250,7 +250,12 @@ impl Desk {
         };
         label(
             s,
-            R::new(r.x + 8, r.y, r.width.saturating_sub(16 + reserve), r.height),
+            R::new(
+                r.x + 10,
+                r.y,
+                r.width.saturating_sub(20 + reserve),
+                r.height,
+            ),
             title,
             ink,
             FONT,
@@ -280,41 +285,90 @@ impl Desk {
         }
     }
 
-    /// A folder, sixteen by fourteen.
+    /// A manila folder, sixteen by fourteen, built from pixel rows so it
+    /// stays crisp: a tab, a lit top and left edge, a shaded foot.
     pub fn folder(&self, s: &mut Surface, x: u16, y: u16) {
         if x + 16 > s.width || y + 14 > s.height {
             return;
         }
-        s.fill(R::new(x + 1, y + 3, 5, 2), &hex(self.folder), 0);
-        s.fill(R::new(x + 1, y + 5, 14, 8), &hex(self.folder), 0);
-        s.nodes.push(Primitive::Path {
-            rect: R::new(x, y, 16, 14),
-            points: vec![[0, 2], [5, 2], [7, 4], [15, 4], [15, 13], [0, 13], [0, 2]],
-            color: hex(Rgb::new(0, 0, 0)),
-            width: 1,
-        });
+        let line = hex(self.dark.mix(Rgb::new(0, 0, 0), 0.5));
+        let lit = hex(self.folder.mix(Rgb::new(255, 255, 255), 0.55));
+        let shade = hex(self.folder.mix(Rgb::new(0, 0, 0), 0.28));
+        let face = hex(self.folder);
+        s.fill(R::new(x + 1, y, 7, 3), &line, 0);
+        s.fill(R::new(x, y + 2, 16, 12), &line, 0);
+        s.fill(R::new(x + 1, y + 3, 14, 10), &face, 0);
+        s.fill(R::new(x + 2, y + 1, 5, 2), &lit, 0);
+        s.fill(R::new(x + 1, y + 3, 14, 1), &lit, 0);
+        s.fill(R::new(x + 1, y + 4, 1, 9), &lit, 0);
+        s.fill(R::new(x + 2, y + 12, 13, 1), &shade, 0);
+        s.fill(R::new(x + 14, y + 4, 1, 8), &shade, 0);
     }
 
-    /// A sheet of paper with a folded corner, sixteen by fourteen.
+    /// A sheet of paper with a turned corner and a few lines of text,
+    /// twelve by fourteen and centred in the folder's sixteen.
     pub fn document(&self, s: &mut Surface, x: u16, y: u16) {
         if x + 16 > s.width || y + 14 > s.height {
             return;
         }
-        s.fill(
-            R::new(x + 4, y + 1, 8, 12),
-            &hex(Rgb::new(255, 255, 255)),
-            0,
-        );
-        for points in [
-            vec![[3, 0], [9, 0], [12, 3], [12, 13], [3, 13], [3, 0]],
-            vec![[9, 0], [9, 3], [12, 3]],
-        ] {
-            s.nodes.push(Primitive::Path {
-                rect: R::new(x, y, 16, 14),
-                points,
-                color: hex(Rgb::new(0, 0, 0)),
-                width: 1,
-            });
+        let line = hex(self.dark.mix(Rgb::new(0, 0, 0), 0.5));
+        let paper = hex(Rgb::new(255, 255, 255));
+        let fold = hex(self.face);
+        let text = hex(self.shadow.mix(Rgb::new(255, 255, 255), 0.25));
+        s.fill(R::new(x + 2, y, 9, 14), &line, 0);
+        s.fill(R::new(x + 11, y + 3, 3, 11), &line, 0);
+        s.fill(R::new(x + 3, y + 1, 7, 12), &paper, 0);
+        s.fill(R::new(x + 10, y + 4, 3, 9), &paper, 0);
+        s.fill(R::new(x + 11, y + 1, 1, 1), &line, 0);
+        s.fill(R::new(x + 12, y + 2, 1, 1), &line, 0);
+        s.fill(R::new(x + 11, y + 2, 1, 1), &fold, 0);
+        s.fill(R::new(x + 5, y + 5, 4, 1), &text, 0);
+        s.fill(R::new(x + 5, y + 7, 6, 1), &text, 0);
+        s.fill(R::new(x + 5, y + 9, 6, 1), &text, 0);
+    }
+
+    /// CORE's media transport draws rounded, flat buttons labelled in the
+    /// terminal's face. Square them, give each the desktop's bevel -- raised,
+    /// or sunken when it is lit in `active` -- and set the labels in the
+    /// desktop's own face. The surface must carry the bundled UI text.
+    pub fn dress_transport(&self, s: &mut Surface, active: &str) {
+        let mut faces = Vec::new();
+        for node in &mut s.nodes {
+            if let Primitive::Text { mono, .. } = node {
+                *mono = false;
+            }
+            if let Primitive::Fill {
+                rect,
+                color,
+                radius,
+            } = node
+            {
+                if *radius > 2 && rect.height >= 12 && rect.width >= 12 {
+                    *radius = 0;
+                    faces.push((*rect, color.eq_ignore_ascii_case(active)));
+                }
+            }
+        }
+        for (r, sunken) in faces {
+            let (top, bottom) = if sunken {
+                (self.dark, self.light)
+            } else {
+                (self.light, self.dark)
+            };
+            self.frame(s, r, top, bottom);
+            if !sunken {
+                let i = inset(r, 1);
+                s.fill(
+                    R::new(i.x, i.y + i.height - 1, i.width, 1),
+                    &hex(self.shadow),
+                    0,
+                );
+                s.fill(
+                    R::new(i.x + i.width - 1, i.y, 1, i.height),
+                    &hex(self.shadow),
+                    0,
+                );
+            }
         }
     }
 
