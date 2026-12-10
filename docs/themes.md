@@ -48,6 +48,26 @@ Theme files can optionally supply a `[graphical]` table with `bg`, `inset_bg`,
 keep native frame and file-area colors independent; ordinary cell clients keep
 the shared theme's roles. `graphical_palette = "classic"` still overrides them.
 
+## Desktop chrome
+
+`os2-warp` and `nextstep` go further than colour in graphical mode. Their
+`[graphical]` table carries `chrome = "warp"` or `chrome = "nextstep"`, which
+replaces the rack's panels with the furniture of that desktop: a menu bar
+(Places, Filter, Actions, Help), a toolbar with the path in a sunken field, a
+column list under raised headings, a preview window with a title strip, and a
+status bar of sunken fields. Text is set in the bundled sans face.
+
+The two share that layout and differ where the originals did. OS/2 Warp has
+single-pixel bevels, a dark blue selection and title bar, and a scroll bar on
+the right with an arrow at each end. NeXTSTEP has two-pixel bevels, a white
+selection on the window's grey, a black title bar, and its scroller on the left
+with both arrows at the foot.
+
+The chrome needs the workspace sidebar to show its full menu bar; a window too
+narrow for the sidebar keeps the rack's workspace strip. In a terminal without
+graphical mode both themes are ordinary palettes. Any theme file can ask for
+either chrome by adding the key to its own `[graphical]` table.
+
 ## Your own
 
 Put `<id>.toml` in `~/.local/starfold/themes/`. A file there wins over a

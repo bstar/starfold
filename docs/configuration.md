@@ -102,7 +102,8 @@ The shared themes ship built in; `F8` / `Shift+F8` and `alt+t` /
 `matte-black` · `terminal`
 
 FOLD adds `gruvbox-light`, `gruvbox-light-soft`, `dos-shell`,
-`norton-commander` and `windows-311`; see [Themes](themes.md).
+`norton-commander`, `windows-311`, `os2-warp` and `nextstep`; see
+[Themes](themes.md).
 
 The shared files are the same ones STAR/AMP and STAR/CORD use, because all three
 programs take their theme engine from
