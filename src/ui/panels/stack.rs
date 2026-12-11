@@ -185,13 +185,16 @@ pub fn split(body: Rect, depth: usize, fold_rows: u16) -> Split {
     // Pixel panes already supply their bottom inset. Use the padded body's
     // spare bottom row for the path footer instead of leaving both clearances.
     let spare = u16::from(frame::extra_rows() > 0);
+    // A desktop pane carries a title strip over its toolbar, as its other
+    // panes do: one more row between the rule and the column labels.
+    let strip = u16::from(rows == Rows::Desk && body.height >= 8);
     let reserved_rows = match rows {
         Rows::Cells => 0,
         Rows::Rack => 4 - spare,
-        Rows::Desk => 1 - spare,
+        Rows::Desk => 1 - spare + strip,
     };
     let list = Rect {
-        y: rule.y + rule.height + u16::from(rack),
+        y: rule.y + rule.height + u16::from(rack) + strip,
         height: body
             .height
             .saturating_sub(crumbs.height + rule.height + reserved_rows),
@@ -1120,5 +1123,22 @@ mod tests {
                 "a list that fits should draw no thumb"
             );
         }
+    }
+
+    #[test]
+    fn a_desk_pane_keeps_a_row_for_its_title_strip() {
+        let body = Rect::new(0, 3, 80, 30);
+        let rack = {
+            let _scope = rack_scope(true, false);
+            split(body, 1, 1)
+        };
+        let desk = {
+            let _scope = rack_scope(true, true);
+            split(body, 1, 1)
+        };
+        // Rule, strip, column labels, then the list.
+        assert_eq!(desk.list.y, desk.rule.y + 3);
+        assert!(desk.list.bottom() <= body.bottom());
+        assert_eq!(rack.list.y, rack.rule.y + 2, "only the desk adds the strip");
     }
 }

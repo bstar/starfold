@@ -656,7 +656,41 @@ impl App {
             // Directly under the menu bar the toolbar is centred between its
             // groove and the list, whatever the rows' own heights are.
             let under_menu = split.rule.y == rect.y + 3 && band_y + band_height > menu + 16;
-            let (tool_y, tall, tool_rows) = if under_menu {
+            let path = if self.commander {
+                &self.panes[pane].dir
+            } else {
+                &self.view.active_dir
+            };
+            // The pane's title strip, over its toolbar: blue while the pane
+            // has the focus, as the preview's is.
+            let titled = list.y >= split.rule.y + 3;
+            let (tool_y, tall, tool_rows) = if titled {
+                let top = if under_menu { menu } else { band_y };
+                let (last_y, last_height) = c.band(list.y - 2);
+                let space = (last_y + last_height).saturating_sub(top);
+                let strip = R::new(left, top + 2, right - left, STRIP.min(space / 2));
+                let name = path
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| path.display().to_string());
+                d.strip(
+                    &mut c.surface,
+                    strip,
+                    &format!("Files - {name}"),
+                    self.layout.focus() == ModuleId::Stack
+                        && (!self.commander || pane == self.active_pane),
+                    0,
+                );
+                let below = strip.y + strip.height;
+                let rest = (last_y + last_height).saturating_sub(below);
+                let tall = BUTTON.min(rest.saturating_sub(4));
+                let rows = if under_menu {
+                    (split.rule.y, 2)
+                } else {
+                    (split.rule.y + 1, 1)
+                };
+                (below + (rest - tall) / 2, tall, rows)
+            } else if under_menu {
                 let space = band_y + band_height - menu;
                 // The buttons keep their height; a tight row gives up its
                 // margins first.
@@ -724,11 +758,6 @@ impl App {
                 field.width.saturating_sub(PAD * 2 - 4),
                 field.height.saturating_sub(2),
             );
-            let path = if self.commander {
-                &self.panes[pane].dir
-            } else {
-                &self.view.active_dir
-            };
             let editing = (pane == self.active_pane)
                 .then_some(self.filter.as_ref())
                 .flatten();
@@ -1070,21 +1099,16 @@ impl App {
             .unwrap_or(rect.y + 3);
         let (first, _) = c.band(lead);
         if first > menu + 10 {
-            // The heading stands over the names it heads, clear of both the
-            // menu's groove and the list.
-            let text = x + d.edge() + PAD - 2;
-            desk::label(
+            // The heading is a title strip, level with the file pane's, over
+            // the names it heads. The sidebar never holds the focus, so its
+            // strip is never the blue one.
+            let room = first.saturating_sub(menu + 2 + d.edge() + 2);
+            d.strip(
                 &mut c.surface,
-                R::new(
-                    text,
-                    menu + 4,
-                    edge.saturating_sub(text),
-                    first.saturating_sub(menu + 4 + d.edge() + 2),
-                ),
+                R::new(x, menu + 2, edge.saturating_sub(x), STRIP.min(room)),
                 "Workspaces",
-                d.ink,
-                FONT,
-                true,
+                false,
+                0,
             );
         }
         let foot = self
