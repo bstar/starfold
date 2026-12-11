@@ -262,27 +262,42 @@ impl Desk {
     /// A close box: a button with a crisp X, the same under every window
     /// manager. Returns the box as drawn, which may be a pixel wider.
     pub fn close(&self, s: &mut Surface, r: R) -> R {
-        // A crisp X of two-pixel strokes, `n` rows tall and one pixel wider,
-        // centred on the face. A face's sides lose the same inset, so a
-        // square box gets a face of the wrong parity across: such a box is
-        // drawn a pixel wider, to the left, so the X sits exactly mid-face.
-        let r = if r.width % 2 == r.height % 2 && r.x > 0 {
+        // The X is drawn on the pixel grid, as STAR/WM draws its own: a
+        // one-pixel diagonal core with half-tone shoulders, `n` square and
+        // symmetric both ways. It sits exactly mid-face only when the face's
+        // width and height share a parity, so a box whose sides differ in
+        // parity is drawn a pixel wider, to the left.
+        let r = if r.width % 2 != r.height % 2 && r.x > 0 {
             R::new(r.x - 1, r.y, r.width + 1, r.height)
         } else {
             r
         };
         let face = self.button_face(s, r, false);
         let margin = (face.height / 5).max(2);
-        let n = face.height.saturating_sub(margin * 2).min(face.width.saturating_sub(margin * 2 + 1));
+        let n = face.height.saturating_sub(margin * 2).min(face.width.saturating_sub(margin * 2));
+        let n = if n % 2 == face.height % 2 { n } else { n.saturating_sub(1) };
         if n < 3 {
             return r;
         }
-        let x = face.x + (face.width - (n + 1)) / 2;
+        let x = face.x + (face.width - n) / 2;
         let y = face.y + (face.height - n) / 2;
         let ink = hex(self.ink);
+        // Half coverage in display values, as STAR/WM blends its own.
+        let half = |a: u8, b: u8| ((u16::from(a) + u16::from(b)) / 2) as u8;
+        let (k, f) = (self.ink, self.face);
+        let shoulder = hex(Rgb::new(half(k.r, f.r), half(k.g, f.g), half(k.b, f.b)));
         for i in 0..n {
-            s.fill(R::new(x + i, y + i, 2, 1), &ink, 0);
-            s.fill(R::new(x + n - 1 - i, y + i, 2, 1), &ink, 0);
+            for c in [i, n - 1 - i] {
+                for side in [c.checked_sub(1), Some(c + 1).filter(|&c| c < n)].into_iter().flatten() {
+                    if side != i && side != n - 1 - i {
+                        s.fill(R::new(x + side, y + i, 1, 1), &shoulder, 0);
+                    }
+                }
+            }
+        }
+        for i in 0..n {
+            s.fill(R::new(x + i, y + i, 1, 1), &ink, 0);
+            s.fill(R::new(x + n - 1 - i, y + i, 1, 1), &ink, 0);
         }
         r
     }
@@ -910,7 +925,7 @@ mod tests {
                     .iter()
                     .filter_map(|n| match n {
                         Primitive::Fill { rect, color, .. }
-                            if *color == hex(d.ink) && rect.width == 2 && rect.height == 1 =>
+                            if *color == hex(d.ink) && rect.width == 1 && rect.height == 1 =>
                         {
                             Some(*rect)
                         }

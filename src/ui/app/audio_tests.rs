@@ -1203,7 +1203,7 @@ fn desk_player_close_is_painted_in_amps_slot_and_closes_the_preview() {
         .nodes
         .iter()
         .filter_map(|n| match n {
-            Primitive::Fill { rect, .. } if rect.width == 2 && rect.height == 1 => Some(*rect),
+            Primitive::Fill { rect, .. } if rect.width == 1 && rect.height == 1 => Some(*rect),
             _ => None,
         })
         .collect();
