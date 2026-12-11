@@ -9,13 +9,9 @@ use super::rack::{hex, Colors};
 use starcore::native_surface::{PixelRect as R, Primitive, Surface};
 use starcore::theme::color::Rgb;
 
-/// Which desktop a theme's `[graphical] chrome` key names.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Chrome {
-    Warp,
-    Nextstep,
-}
+/// Which desktop a theme's `[graphical] chrome` key names: STAR/CORE's one
+/// list of period chromes, shared with STAR/AMP and the desktop itself.
+pub use starcore::theme::desktop::Chrome;
 
 /// Body text, in physical pixels.
 pub const FONT: u16 = 13;
@@ -842,16 +838,13 @@ mod tests {
     use super::*;
 
     fn desk(chrome: Chrome) -> Desk {
-        let theme = crate::ui::theme::tests_support::theme(match chrome {
-            Chrome::Warp => "os2-warp",
-            Chrome::Nextstep => "nextstep",
-        });
+        let theme = crate::ui::theme::tests_support::theme(chrome.theme());
         theme.rack.desk().expect("a desktop theme")
     }
 
     #[test]
     fn every_control_stays_inside_its_surface() {
-        for chrome in [Chrome::Warp, Chrome::Nextstep] {
+        for &chrome in Chrome::ALL {
             let d = desk(chrome);
             let mut s = Surface::new(200, 120, hex(d.face)).with_bundled_ui_text();
             d.raise(&mut s, R::new(0, 0, 200, 24));
@@ -897,7 +890,7 @@ mod tests {
     fn a_close_box_is_an_x_centred_on_its_face() {
         let paths = |s: &Surface| s.nodes.iter().filter(|n| matches!(n, Primitive::Path { .. })).count();
         // Exactly centred on the button's face in either chrome.
-        for chrome in [Chrome::Warp, Chrome::Nextstep] {
+        for &chrome in Chrome::ALL {
             let d = desk(chrome);
             for r in [
                 R::new(70, 10, 12, 12),

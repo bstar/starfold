@@ -307,6 +307,11 @@ pub struct App {
     /// `registry().selectable()` the current theme sits without re-deriving
     /// it from the resolved [`Theme`], which carries no name of its own.
     theme_name: String,
+    /// What the system theme last was, while `theme_name` is `system`, so a
+    /// change on the desktop -- a nextwm scheme switch, an Omarchy theme --
+    /// re-dresses the application. Checked once a second.
+    system_seen: Option<String>,
+    system_checked: Instant,
     graphics: Graphics,
     layout: LayoutState,
     overlays: Overlays,
@@ -598,15 +603,11 @@ impl App {
             chrome: {
                 #[cfg(feature = "terminal-graphics")]
                 {
-                    use crate::ui::desk::Chrome;
                     self.theme
                         .rack
                         .desk()
                         .filter(|_| native)
-                        .map(|d| match d.chrome {
-                            Chrome::Warp => "warp",
-                            Chrome::Nextstep => "nextstep",
-                        })
+                        .map(|d| d.chrome.id())
                 }
                 #[cfg(not(feature = "terminal-graphics"))]
                 {
@@ -1095,6 +1096,8 @@ impl App {
             session_path,
             theme,
             theme_name,
+            system_seen: None,
+            system_checked: Instant::now(),
             graphics,
             layout,
             overlays: Overlays::new(),
@@ -1328,8 +1331,39 @@ impl App {
     }
 
     /// Everything a frame does before it draws.
+    /// Re-resolve a `system` theme when what the system says has changed.
+    /// A few small file reads a second, and nothing at all for an explicit
+    /// theme.
+    fn follow_system_theme(&mut self, now: Instant) {
+        let following = ["system", "auto"]
+            .iter()
+            .any(|n| self.theme_name.eq_ignore_ascii_case(n));
+        if !following {
+            self.system_seen = None;
+            return;
+        }
+        if now.duration_since(self.system_checked) < Duration::from_secs(1) {
+            return;
+        }
+        self.system_checked = now;
+        let seen = format!(
+            "{:?} {}",
+            starcore::theme::system::detect(),
+            starcore::theme::system::prefers_dark()
+        );
+        if self.system_seen.as_ref() == Some(&seen) {
+            return;
+        }
+        // The first look only records: the theme was resolved at startup.
+        if self.system_seen.replace(seen).is_some() {
+            self.theme = theme::registry().resolve_named(&self.theme_name).0;
+            self.repaint = true;
+        }
+    }
+
     pub fn tick(&mut self) {
         let now = Instant::now();
+        self.follow_system_theme(now);
         if !self.overlays.is_open() {
             if let Some(lines) = self.pending_update_notices.pop_front() {
                 self.overlays.open_update(lines);

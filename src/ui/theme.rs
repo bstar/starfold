@@ -429,14 +429,6 @@ pub const EXTRA_THEMES: &[starcore::theme::Builtin] = &[
         id: "windows-311",
         toml: include_str!("../../themes/windows-311.toml"),
     },
-    starcore::theme::Builtin {
-        id: "os2-warp",
-        toml: include_str!("../../themes/os2-warp.toml"),
-    },
-    starcore::theme::Builtin {
-        id: "nextstep",
-        toml: include_str!("../../themes/nextstep.toml"),
-    },
 ];
 static THEMES: std::sync::LazyLock<Vec<starcore::theme::Builtin>> =
     std::sync::LazyLock::new(|| {
