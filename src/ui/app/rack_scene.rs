@@ -5,7 +5,7 @@ use starcore::native_surface::{PixelRect as R, Primitive, Surface};
 
 #[path = "desk_scene.rs"]
 mod desk_scene;
-pub(super) use desk_scene::{scroller as desk_scroller, tree as desk_tree};
+pub(super) use desk_scene::{scroller as desk_scroller, tree as desk_tree, WORD_HIT};
 
 #[derive(Clone, Copy)]
 pub(super) enum RackHit {

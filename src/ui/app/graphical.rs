@@ -25,6 +25,11 @@ pub(super) struct State {
     rack_hits: Vec<(Rect, RackHit)>,
     breadcrumb_hits: Vec<(Rect, usize, PathBuf)>,
     pub(super) preview_close: Option<starcore::native_surface::PixelRect>,
+    /// The word buttons a desk pane's strip draws, where they are drawn.
+    strip_words: Vec<(starcore::native_surface::PixelRect, panels::Word)>,
+    /// The panes whose strip words are hit by pixels, and their words: a
+    /// press on such a word's cell slot is not a press on the word.
+    strip_panes: Vec<(Rect, Vec<panels::Word>)>,
     viewport: Option<Viewport>,
     preserved_preview: Option<(u16, u16)>,
     pointer_capture: Option<starcore::terminal_graphics::placement::Placement>,
@@ -468,9 +473,9 @@ impl App {
             return false;
         }
         let state = self.graphical.as_ref().unwrap();
-        let Some(close) = state.preview_close.filter(|_| state.uses_pixel_layout()) else {
+        if !state.uses_pixel_layout() {
             return false;
-        };
+        }
         let Some(viewport) = state.viewport else {
             return false;
         };
@@ -478,14 +483,47 @@ impl App {
             ((u32::from(x) * 2 + 1) * viewport.width) / (2 * u32::from(viewport.columns).max(1)),
             ((u32::from(y) * 2 + 1) * viewport.height) / (2 * u32::from(viewport.rows).max(1)),
         ]);
-        if px >= u32::from(close.x)
-            && px < u32::from(close.x + close.width)
-            && py >= u32::from(close.y)
-            && py < u32::from(close.y + close.height)
-        {
+        let inside = |r: &starcore::native_surface::PixelRect| {
+            px >= u32::from(r.x)
+                && px < u32::from(r.x + r.width)
+                && py >= u32::from(r.y)
+                && py < u32::from(r.y + r.height)
+        };
+        if state.preview_close.as_ref().is_some_and(|close| inside(close)) {
             self.word_click(panels::Word::Close);
             self.repaint = true;
             return true;
+        }
+        if let Some(word) = state
+            .strip_words
+            .iter()
+            .find(|(r, _)| inside(r))
+            .map(|(_, word)| *word)
+        {
+            self.word_click(word);
+            self.repaint = true;
+            return true;
+        }
+        // A strip's words are drawn where its pixels put them, not over the
+        // cells of their slots: a press on a slot alone only focuses.
+        let slot = state.strip_panes.iter().find_map(|(rect, words)| {
+            state
+                .placements
+                .iter()
+                .find(|p| p.source == (*rect).into())
+                .and_then(|p| p.pointer_pixels(px, py, false))
+                .filter(|(sx, sy)| starcore::chrome::header::hit(*rect, words, *sx, *sy).is_some())
+                .map(|_| *rect)
+        });
+        if let Some(rect) = slot {
+            let regions = self.layout.last.as_ref().unwrap();
+            if let Some(module) = regions.hit(rect.x, rect.y) {
+                self.layout.focus_set(module);
+            }
+            return true;
+        }
+        if state.preview_close.is_none() {
+            return false;
         }
         // The former cell-word slot is now empty header space. Do not leave
         // an invisible second Close target after moving the physical button.
@@ -1435,7 +1473,13 @@ fn amp_close(surface: &starcore::native_surface::Surface) -> Option<starcore::na
 impl App {
     /// The frame, before the desktop's type is pinned to its size.
     fn compose_scene(&mut self, viewport: Viewport) -> Scene {
-        self.graphical.as_mut().unwrap().preview_close = None;
+        {
+            let state = self.graphical.as_mut().unwrap();
+            state.preview_close = None;
+            state.strip_words.clear();
+            state.strip_panes.clear();
+        }
+        let mut strip_panes: Vec<(Rect, Vec<panels::Word>)> = Vec::new();
         if self
             .graphical
             .as_ref()
@@ -2000,6 +2044,11 @@ impl App {
                             active,
                             &hex(self.theme.panel_bg),
                         );
+                        if let Component::Surface { surface, .. } = &painted {
+                            if surface.hits.iter().any(|h| h.action.starts_with(rack_scene::WORD_HIT)) {
+                                strip_panes.push((rect, words.clone()));
+                            }
+                        }
                         scene.components.push(component);
                         scene.components.push(painted);
                     }
@@ -2579,6 +2628,35 @@ impl App {
                     hit.rect.height,
                 ))
             });
+            for (rect, words) in &strip_panes {
+                let target = rack_scene::pixel_bounds(*rect, (cw, ch), &scene.placements);
+                let Some(surface) = scene.components.iter().find_map(|component| match component {
+                    Component::Surface { rect: r, surface } if *r == (*rect).into() => Some(surface),
+                    _ => None,
+                }) else {
+                    continue;
+                };
+                for hit in &surface.hits {
+                    let Some(word) = hit
+                        .action
+                        .strip_prefix(rack_scene::WORD_HIT)
+                        .and_then(|i| i.parse::<usize>().ok())
+                        .and_then(|i| words.get(i))
+                    else {
+                        continue;
+                    };
+                    state.strip_words.push((
+                        starcore::native_surface::PixelRect::new(
+                            target.x + hit.rect.x,
+                            target.y + hit.rect.y,
+                            hit.rect.width,
+                            hit.rect.height,
+                        ),
+                        *word,
+                    ));
+                }
+            }
+            state.strip_panes = std::mem::take(&mut strip_panes);
             // The desk's player has no strip: its close is in AMP's slot,
             // wherever its placement puts the deck.
             if let Some(body) = desk_audio.filter(|_| state.preview_close.is_none()) {
@@ -7795,6 +7873,69 @@ mod tests {
                 } if text != "Files"
             )));
         }
+    }
+
+    #[test]
+    fn desk_strip_words_are_toolbar_buttons_hit_by_their_pixels() {
+        let cfg = Config::default();
+        let (core, fake) = crate::ui::fake::handle(cfg.core());
+        let mut app = App::new(
+            core,
+            cfg,
+            fake.home().join("config.toml"),
+            None,
+            Graphics::disabled(),
+        );
+        app.theme = crate::ui::theme::tests_support::theme("os2-warp");
+        app.enable_graphical();
+        app.graphical.as_mut().unwrap().pixel_layout = true;
+        app.graphical.as_mut().unwrap().skin_mode = true;
+        app.layout.preview_open = true;
+        app.view.preview = Some(Arc::new(Preview::Document(
+            crate::fold::preview::model::Document::new("Comic book"),
+        )));
+        let viewport = Viewport {
+            columns: 160,
+            rows: 60,
+            width: 1600,
+            height: 1200,
+            generation: 1,
+        };
+        Controller::scene(&mut app, viewport);
+        let state = app.graphical.as_ref().unwrap();
+        let mut buttons = state.strip_words.clone();
+        buttons.sort_by_key(|(r, _)| r.x);
+        let words: Vec<_> = buttons.iter().map(|(_, w)| *w).collect();
+        assert_eq!(
+            words,
+            panels::comic_words()
+                .into_iter()
+                .filter(|w| *w != panels::Word::Close)
+                .collect::<Vec<_>>()
+        );
+        for pair in buttons.windows(2) {
+            let (a, b) = (pair[0].0, pair[1].0);
+            assert_eq!(b.x, a.x + a.width + 6, "the toolbar's gap");
+            assert_eq!((a.y, a.height), (b.y, b.height));
+        }
+        assert_eq!(buttons[0].0.height, 22, "the toolbar's height");
+        let close = state.preview_close.expect("close");
+        let last = buttons.last().unwrap().0;
+        assert_eq!(close.x, last.x + last.width + 6);
+
+        // A press lands on the button its pixels draw, and the gap between
+        // two buttons is no button at all.
+        let zoom = buttons[5].0;
+        let centre = [
+            u32::from(zoom.x + zoom.width / 2),
+            u32::from(zoom.y + zoom.height / 2),
+        ];
+        assert!(app.native_preview_close_pointer("down", 0, 0, 0, Some(centre), 0));
+        let state = app.graphical.as_ref().unwrap();
+        let gap = [u32::from(zoom.x + zoom.width + 3), centre[1]];
+        assert!(!state.strip_words.iter().any(|(r, _)| {
+            gap[0] >= u32::from(r.x) && gap[0] < u32::from(r.x + r.width)
+        }));
     }
 
     #[test]

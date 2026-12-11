@@ -19,6 +19,8 @@ const SORT_MARK: u16 = 8;
 const SPACE: u16 = 6;
 /// A push button's height wherever the rows leave room for it.
 const BUTTON: u16 = 22;
+/// A strip word button's pixel hit: this, then the word's index.
+pub(crate) const WORD_HIT: &str = "word:";
 
 /// A pane's title strip, however tall its row is.
 const STRIP: u16 = 24;
@@ -207,10 +209,35 @@ pub(super) fn pane(
     } else {
         header::slots(rect, words)
     };
-    let first = slots
+    // A strip's words are buttons as the toolbar's are: as tall, as wide for
+    // their labels, packed from the close box leftward with the toolbar's
+    // gap. They are hit by their pixels, not the cells of the words' slots.
+    let tall = strip.height.saturating_sub(6).max(8);
+    let top = strip.y + (strip.height - tall) / 2;
+    let button = BUTTON.min(strip.height.saturating_sub(2)).max(8);
+    let button_top = strip.y + (strip.height - button) / 2;
+    let close = slots
         .iter()
-        .map(|(_, slot)| c.pixels(*slot).x)
-        .min()
+        .any(|(word, _)| *word == panels::Word::Close)
+        .then(|| R::new((strip.x + strip.width).saturating_sub(tall + 4), top, tall, tall));
+    let mut buttons = Vec::new();
+    let mut limit = close.map_or(strip.x + strip.width - 2, |r| r.x.saturating_sub(SPACE));
+    for (word, _) in slots.iter().rev().filter(|(word, _)| *word != panels::Word::Close) {
+        // A cell header pads some words with spaces; a button's face is its
+        // padding, so it measures and draws the word alone.
+        let label = word.word().trim().to_string();
+        let want = desk::width(&label, FONT, false) + 24;
+        if limit < strip.x + want + 2 {
+            break;
+        }
+        let x = limit - want;
+        buttons.push((*word, label, R::new(x, button_top, want, button)));
+        limit = x.saturating_sub(SPACE);
+    }
+    let first = buttons
+        .last()
+        .map(|(_, _, r)| r.x)
+        .or(close.map(|r| r.x))
         .unwrap_or(strip.x + strip.width);
     let reserve = (strip.x + strip.width).saturating_sub(first.saturating_sub(SPACE + 4));
     if !player {
@@ -222,48 +249,38 @@ pub(super) fn pane(
             reserve,
         );
     }
-    // A strip's words are small buttons on it, as a window's own are.
-    let tall = strip.height.saturating_sub(6).max(8);
-    let top = strip.y + (strip.height - tall) / 2;
-    let mut limit = strip.x + strip.width;
-    for (word, slot) in slots.into_iter().rev() {
-        let px = c.pixels(slot);
-        if word == panels::Word::Close {
-            // Flush right, where a window's own close box sits, rather than
-            // centred in the cell word's slot; the pixel hit follows it.
-            let x = (strip.x + strip.width).saturating_sub(tall + 4);
-            let close = R::new(x, top, tall, tall);
-            let close = d.close(&mut c.surface, close);
+    if let Some(r) = close {
+        // Flush right, where a window's own close box sits.
+        let r = d.close(&mut c.surface, r);
+        c.surface.hits.push(starcore::native_surface::HitRegion {
+            rect: r,
+            action: "close".into(),
+        });
+    }
+    for (word, label, r) in buttons {
+        let face = d.button_face(&mut c.surface, r, false);
+        let text = desk::width(&label, FONT, false);
+        let lead = word.word().chars().take_while(|c| c.is_whitespace()).count();
+        let mnemonic = word
+            .mnemonic()
+            .filter(|_| hotkeys)
+            .and_then(|(_, index)| index.checked_sub(lead as u16));
+        d.menu_word(
+            &mut c.surface,
+            (
+                face.x + face.width.saturating_sub(text) / 2,
+                face.y.saturating_sub(1),
+            ),
+            face.height + 1,
+            &label,
+            mnemonic,
+            d.ink,
+        );
+        if let Some(index) = words.iter().position(|w| *w == word) {
             c.surface.hits.push(starcore::native_surface::HitRegion {
-                rect: close,
-                action: "close".into(),
+                rect: r,
+                action: format!("{WORD_HIT}{index}"),
             });
-            limit = close.x;
-        } else {
-            let label = word.word();
-            let text = desk::width(&label, FONT, false);
-            // The slot's cells, opened out to hold the label and its bevel
-            // without running into the button on its right.
-            let grow = (text + 14).saturating_sub(px.width).div_ceil(2).max(3);
-            let x = px.x.saturating_sub(grow).max(strip.x + 2);
-            let end = (px.x + px.width + grow).min(limit.saturating_sub(2));
-            if end < x + 12 {
-                continue;
-            }
-            let face = d.button_face(&mut c.surface, R::new(x, top, end - x, tall), false);
-            let mnemonic = word.mnemonic().filter(|_| hotkeys).map(|(_, index)| index);
-            d.menu_word(
-                &mut c.surface,
-                (
-                    face.x + face.width.saturating_sub(text) / 2,
-                    face.y.saturating_sub(1),
-                ),
-                face.height + 1,
-                &label,
-                mnemonic,
-                d.ink,
-            );
-            limit = x;
         }
     }
     if rect.width > 4 && rect.height > 4 && !player {
