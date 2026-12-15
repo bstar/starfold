@@ -2727,7 +2727,15 @@ impl App {
             Action::InvertMarks => self.core.send(Command::InvertMarks),
             Action::ClearMarks => self.core.send(Command::ClearMarks),
 
-            Action::Yank => self.core.send(Command::Yank),
+            Action::Yank => {
+                self.core.send(Command::Yank);
+                let yanked = self.core.state().yanked.clone();
+                // A bonus beside the yank, which reports itself: only say so
+                // when the desktop clipboard could have taken the files.
+                if let Err(error) = self.copy_files_to_clipboard(&yanked) {
+                    tracing::debug!(%error, "yanked files not put on the desktop clipboard");
+                }
+            }
             Action::Paste => self.core.send(Command::PasteHere),
             Action::QueueMove => self.core.send(Command::QueueMoveHere),
             Action::QueueDelete => {
@@ -3945,6 +3953,25 @@ impl App {
             location: &self.view.location,
             graphics: self.graphics.name(),
         }
+    }
+
+    /// Put files on the desktop clipboard for a desktop or another file
+    /// manager to paste. Locations inside archives have no path there.
+    fn copy_files_to_clipboard(
+        &mut self,
+        paths: &[PathBuf],
+    ) -> std::result::Result<&'static str, String> {
+        let files: Vec<PathBuf> = paths
+            .iter()
+            .filter_map(|key| match crate::fold::location::Location::from_key(key) {
+                Ok(crate::fold::location::Location::Filesystem(path)) => Some(path),
+                _ => None,
+            })
+            .collect();
+        if files.is_empty() {
+            return Err("only files inside archives were chosen".into());
+        }
+        crate::ui::clipboard::copy_files(&files)
     }
 
     fn copy_ui_text(&mut self, text: &str) -> std::result::Result<&'static str, String> {
@@ -5931,6 +5958,51 @@ mod tests {
     }
 
     #[test]
+    fn copy_to_clipboard_offers_the_menu_files_but_not_archive_members() {
+        let (mut app, fk, _dir) = app();
+        let file = fk.home().join("blob.bin");
+        let target = |sources: Vec<PathBuf>| overlays::context::Target {
+            clicked: sources[0].clone(),
+            directory: false,
+            sources,
+            destination: fk.home().to_path_buf(),
+            create_dir: fk.home().to_path_buf(),
+            editable: false,
+            archive_writable: None,
+        };
+        crate::ui::clipboard::COPIED_FILES.with(|c| c.borrow_mut().clear());
+        app.context_action(
+            target(vec![file.clone()]),
+            overlays::context::Action::CopyToClipboard,
+        );
+        assert_eq!(
+            crate::ui::clipboard::COPIED_FILES.with(|c| c.borrow().clone()),
+            vec![vec![file.clone()]]
+        );
+        assert!(app
+            .note
+            .as_ref()
+            .is_some_and(|(n, ..)| n == "1 item copied to clipboard"));
+
+        let member = crate::fold::location::Location::from_key(&fk.home().join("a.zip"))
+            .and_then(|l| l.enter_archive())
+            .unwrap()
+            .key();
+        app.context_action(
+            target(vec![member]),
+            overlays::context::Action::CopyToClipboard,
+        );
+        assert_eq!(
+            crate::ui::clipboard::COPIED_FILES.with(|c| c.borrow().len()),
+            1
+        );
+        assert!(app
+            .note
+            .as_ref()
+            .is_some_and(|(n, ..)| n.starts_with("could not copy to clipboard")));
+    }
+
+    #[test]
     fn context_menu_hover_and_outside_click_do_not_act_on_the_files_below() {
         let (mut app, fk, _dir) = app();
         fk.pump();
@@ -6475,9 +6547,15 @@ mod tests {
         fk.pump();
         app.tick();
 
+        crate::ui::clipboard::COPIED_FILES.with(|c| c.borrow_mut().clear());
         app.key(key('y'));
         fk.pump();
         app.tick();
+        // The yank is offered to the desktop clipboard too, for pasting there.
+        assert_eq!(
+            crate::ui::clipboard::COPIED_FILES.with(|c| c.borrow().clone()),
+            vec![vec![fk.home().join("blob.bin")]]
+        );
         fake::open(&app.core, &fk, "empty");
         app.tick();
         app.key(key('p'));

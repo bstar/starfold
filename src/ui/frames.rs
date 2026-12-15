@@ -510,7 +510,7 @@ fn create_dialogs_at_both_terminal_sizes() {
         let (mut app, fk) = build("terminal");
         cursor_to(&mut app, &fk, "blob.bin");
         app.key(code(KeyCode::Menu));
-        for _ in 0..7 {
+        for _ in 0..8 {
             app.key(code(KeyCode::Down));
         }
         app.key(code(KeyCode::Right));
@@ -518,7 +518,7 @@ fn create_dialogs_at_both_terminal_sizes() {
         insta::assert_snapshot!(format!("create-file-{w}x{h}"), render(&mut app, w, h));
         app.key(code(KeyCode::Esc));
         app.key(code(KeyCode::Menu));
-        for _ in 0..7 {
+        for _ in 0..8 {
             app.key(code(KeyCode::Down));
         }
         app.key(code(KeyCode::Right));
@@ -718,7 +718,7 @@ fn file_context_menu_at_both_terminal_sizes() {
         settle(&mut app, &fk);
         app.key(KeyEvent::new(KeyCode::F(10), KeyModifiers::SHIFT));
         insta::assert_snapshot!(format!("file-menu-{w}x{h}"), render(&mut app, w, h));
-        for _ in 0..7 {
+        for _ in 0..8 {
             app.key(code(KeyCode::Down));
         }
         app.key(code(KeyCode::Right));

@@ -41,6 +41,7 @@ pub enum Action {
     Edit,
     Mark,
     Copy,
+    CopyToClipboard,
     CopyCurrentPath,
     Move,
     Rename,
@@ -69,6 +70,7 @@ impl Action {
             Self::Edit => "Edit",
             Self::Mark => "Mark / unmark",
             Self::Copy => "Copy…",
+            Self::CopyToClipboard => "Copy to clipboard",
             Self::CopyCurrentPath => "Copy current path",
             Self::Move => "Move…",
             Self::Rename => "Rename…",
@@ -106,6 +108,7 @@ impl Menu {
                 Action::Preview,
                 Action::Mark,
                 Action::Copy,
+                Action::CopyToClipboard,
                 Action::CopyCurrentPath,
                 Action::Move,
                 Action::Rename,
@@ -132,6 +135,7 @@ impl Menu {
                 !matches!(
                     a,
                     Action::Move
+                        | Action::CopyToClipboard
                         | Action::CreateFile
                         | Action::CreateDirectory
                         | Action::Compress
@@ -175,6 +179,7 @@ impl Menu {
             entries.push(Entry::Separator);
             for a in [
                 Action::Copy,
+                Action::CopyToClipboard,
                 Action::Move,
                 Action::Rename,
                 Action::CopyCurrentPath,

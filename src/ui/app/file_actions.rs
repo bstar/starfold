@@ -291,6 +291,24 @@ impl App {
                     }
                 }
             }
+            A::CopyToClipboard => {
+                let count = target.sources.len();
+                self.note = Some(match self.copy_files_to_clipboard(&target.sources) {
+                    Ok(message) => (
+                        format!(
+                            "{count} {} {message}",
+                            if count == 1 { "item" } else { "items" }
+                        ),
+                        NoteLevel::Info,
+                        Instant::now(),
+                    ),
+                    Err(error) => (
+                        format!("could not copy to clipboard: {error}"),
+                        NoteLevel::Warning,
+                        Instant::now(),
+                    ),
+                });
+            }
             A::Rename => self.overlays.open_rename(target.clicked),
             A::CreateFile => self
                 .overlays
@@ -426,7 +444,7 @@ mod tests {
         let steps = if menu.target.sources.is_empty() {
             1
         } else {
-            7 + usize::from(menu.target.editable)
+            8 + usize::from(menu.target.editable)
         };
         for _ in 0..steps {
             app.key(key(KeyCode::Down));

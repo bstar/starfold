@@ -3,13 +3,13 @@ source: src/ui/frames.rs
 expression: submenu
 ---
 ╔═ S T A R / F O L D ══════════════════════════════ stack ═╗
-║ ‹  hidden  sort  filter  Bookmark  places  view  actions ║
-║─┌─────────────────────┐· 290 B ──────────────────────────║
-║ │  Open               │                   -  Sep 10      ║
+║ ┌─────────────────────┐  Bookmark  places  view  actions ║
+║─│  Open               │· 290 B ──────────────────────────║
 ║ │  Preview            │                   -  Sep 10      ║
 ║ │  Mark / unmark      │                   -  Sep 10      ║
-║›│─────────────────────│               256 B  Sep 10      ║
-║ │  Copy…              │                 7 B  Sep 10      ║
+║ │─────────────────────│                   -  Sep 10      ║
+║›│  Copy…              │               256 B  Sep 10      ║
+║ │  Copy to clipboard  │                 7 B  Sep 10      ║
 ║ │  Move…              │                27 B  Sep 10      ║
 ║ │  Rename…            │                                  ║
 ║ │  Copy current path  │                                  ║
