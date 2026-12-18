@@ -2823,6 +2823,12 @@ impl Controller for App {
     }
     fn detached(&mut self) {
         self.suspend_video();
+        // The session outlives its window, so a player left running would
+        // keep sounding with nothing on screen to stop it. Detaching stops
+        // music as it stops video, and reaps the STAR/AMP child.
+        if self.layout.audio_active {
+            self.stop_audio();
+        }
         self.graphical.as_mut().unwrap().video_capable = false;
         self.save_workspace(true);
         self.graphical.as_mut().unwrap().authorization = None;

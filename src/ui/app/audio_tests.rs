@@ -639,6 +639,18 @@ fn stop_key_clears_audio_and_leaves_preview_available() {
     assert!(app.view.preview.is_some());
 }
 
+#[cfg(feature = "terminal-graphics")]
+#[test]
+fn closing_the_window_stops_the_player() {
+    use starcore::terminal_graphics::session::Controller;
+    let (mut app, fake) = build();
+    app.enable_graphical();
+    pin_audio(&mut app, &fake);
+    Controller::detached(&mut app);
+    assert!(app.audio_path.is_none());
+    assert!(!app.layout.audio_active);
+}
+
 #[cfg(unix)]
 #[test]
 fn fake_player_receives_sorted_filtered_queue_and_returns_a_real_protocol_frame() {
