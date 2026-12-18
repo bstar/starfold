@@ -10,6 +10,12 @@ use rack_scene::RackHit;
 
 #[derive(Default)]
 pub(super) struct State {
+    /// How long a disposable session may run with no window before it ends,
+    /// and since when it has had none. Only unnamed launches are disposable:
+    /// no other window can attach to them, so once theirs is gone for longer
+    /// than a reconnect takes, the session and every child it owns is waste.
+    unattached_grace: Option<Duration>,
+    unattached_since: Option<Instant>,
     pub effects: Vec<ServerMessage>,
     pub output_pending: bool,
     pub(super) cell_mode: bool,
@@ -678,6 +684,13 @@ impl App {
             surface_mode: true,
             ..State::default()
         });
+    }
+    /// End this session once it has had no window for `grace`, counting from
+    /// now: a window that never attaches does not keep it alive either.
+    pub(crate) fn end_when_unattached(&mut self, grace: Duration) {
+        let state = self.graphical.as_mut().unwrap();
+        state.unattached_grace = Some(grace);
+        state.unattached_since = Some(Instant::now());
     }
     /// Capture divider gestures before row, scrollbar, or file-drop hit testing.
     fn graphical_preview_resize(
@@ -2762,6 +2775,7 @@ impl Controller for App {
         self.graphical.as_mut().unwrap().output_pending = pending;
     }
     fn attached(&mut self) {
+        self.graphical.as_mut().unwrap().unattached_since = None;
         self.dnd.enabled = false;
         self.suspend_video();
         self.graphical.as_mut().unwrap().video_capable = false;
@@ -2839,6 +2853,7 @@ impl Controller for App {
             self.core.send(Command::Cancel(op));
         }
         Controller::input(self, Input::CancelPointer);
+        self.graphical.as_mut().unwrap().unattached_since = Some(Instant::now());
     }
     fn tick(&mut self) {
         let _chrome =
@@ -3308,6 +3323,12 @@ impl Controller for App {
     }
     fn closed(&self) -> bool {
         self.quit
+            || self.graphical.as_ref().is_some_and(|state| {
+                state
+                    .unattached_grace
+                    .zip(state.unattached_since)
+                    .is_some_and(|(grace, since)| since.elapsed() >= grace)
+            })
     }
     fn shutdown(&mut self) {
         self.save_workspace(true);
@@ -4911,6 +4932,30 @@ fn transport_cell_spans(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_disposable_session_ends_once_its_window_stays_away() {
+        let cfg = Config::default();
+        let (core, fake) = crate::ui::fake::handle(cfg.core());
+        let mut app = App::new(
+            core,
+            cfg,
+            fake.home().join("config.toml"),
+            None,
+            Graphics::disabled(),
+        );
+        app.enable_graphical();
+        assert!(!Controller::closed(&app), "an ordinary session persists");
+        app.end_when_unattached(Duration::from_millis(30));
+        std::thread::sleep(Duration::from_millis(40));
+        assert!(Controller::closed(&app), "a window that never came");
+        Controller::attached(&mut app);
+        std::thread::sleep(Duration::from_millis(40));
+        assert!(!Controller::closed(&app), "an attached window keeps it");
+        Controller::detached(&mut app);
+        assert!(!Controller::closed(&app), "a reconnect has time to return");
+        std::thread::sleep(Duration::from_millis(40));
+        assert!(Controller::closed(&app));
+    }
     #[test]
     fn switching_presentation_preserves_controller_state_and_theme_shortcuts() {
         let cfg = Config::default();

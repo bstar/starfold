@@ -346,7 +346,20 @@ pub fn main() -> Result<()> {
         starcore::graphics::Graphics::disabled(),
     );
     app.enable_graphical();
+    if disposable(&name) {
+        app.end_when_unattached(UNATTACHED_GRACE);
+    }
     session::serve_exclusive(&root, &name, app)
+}
+
+/// How long an unnamed session survives its window: longer than the client's
+/// five-second reconnect, so a dropped link can still come back to it.
+const UNATTACHED_GRACE: Duration = Duration::from_secs(30);
+
+/// Whether a session belongs to one launch only. Named `--session` workspaces
+/// are meant to be reattached and so outlive their windows.
+fn disposable(name: &str) -> bool {
+    name.starts_with("window-")
 }
 
 fn latest_workspace(root: &std::path::Path, normal: PathBuf) -> Result<Option<PathBuf>> {
@@ -384,11 +397,13 @@ mod tests {
             let second = options.session_name().unwrap();
             assert_ne!(first, second);
             assert!(first.starts_with("window-"));
+            assert!(disposable(&first), "a launch's own session ends with it");
             session::socket_path(std::path::Path::new("/tmp/test"), &first).unwrap();
         }
         assert!(Options::try_parse_from(["starfold", "--attach"]).is_err());
         let named = Options::parse_from(["starfold", "--session", "work", "--attach"]);
         assert_eq!(named.session_name().unwrap(), "work");
+        assert!(!disposable("work"), "a named workspace waits to be reattached");
     }
 
     #[test]
