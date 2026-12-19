@@ -345,6 +345,13 @@ impl Deref for Theme {
 
 impl Resolve for Theme {
     fn resolve(file: &ThemeFile) -> Self {
+        if file.meta.id == "system"
+            && (file.meta.name.eq_ignore_ascii_case("playtronics") || playtronics::system_active())
+        {
+            if let Ok(outline) = ThemeFile::parse(include_str!("../../themes/playtronics.toml")) {
+                return Self::resolve_file(&playtronics::tinted(&outline, playtronics::current()));
+            }
+        }
         if file.meta.id == "playtronics" {
             return Self::resolve_file(&playtronics::tinted(file, playtronics::current()));
         }
@@ -573,6 +580,18 @@ mod tests {
         if let Some((file, _)) = starcore::theme::system::theme() {
             assert_legible("system", &Theme::resolve(&file));
         }
+    }
+
+    #[test]
+    fn system_playtronics_keeps_outline_and_semantic_colors() {
+        let mut source = ThemeFile::parse(include_str!("../../themes/playtronics.toml")).unwrap();
+        source.meta.id = "system".into();
+        source.meta.name = "playtronics".into();
+        let theme = Theme::resolve(&source);
+        assert_eq!(theme.core.id, "playtronics");
+        #[cfg(feature = "terminal-graphics")]
+        assert!(theme.rack.desk().unwrap().outline());
+        assert_legible("system", &theme);
     }
 
     fn assert_legible(id: &str, t: &Theme) {

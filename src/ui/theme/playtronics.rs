@@ -81,6 +81,17 @@ fn read(path: PathBuf) -> String {
     text
 }
 
+pub(super) fn system_active() -> bool {
+    let Some((_, starcore::theme::system::Source::Omarchy(path))) =
+        starcore::theme::system::theme()
+    else {
+        return false;
+    };
+    path.parent().and_then(std::path::Path::parent).is_some_and(|dir| {
+        read(dir.join("theme.name")).trim() == "playtronics"
+    })
+}
+
 pub(super) fn current() -> Rgb {
     let xdg = |var: &str, fallback: &str| {
         env::var_os(var)
@@ -122,13 +133,7 @@ pub(super) fn tinted(file: &ThemeFile, accent: Rgb) -> ThemeFile {
     let mut file = file.clone();
     file.app.accent = Some(accent);
     if let Some(base) = &mut file.base16 {
-        base.base09 = accent;
-        base.base0A = accent;
-        base.base0B = accent;
-        base.base0C = accent;
         base.base0D = accent;
-        base.base0E = accent;
-        base.base0F = accent;
     }
     file
 }
@@ -170,7 +175,12 @@ mod tests {
         for &(name, value) in ACCENTS {
             let color = accent("", || format!("palette = {name}"), String::new);
             assert_eq!(color, rgb(value));
-            let theme = Theme::resolve_file(&tinted(&file, color));
+            let palette = tinted(&file, color);
+            let base = palette.base16.unwrap();
+            assert_eq!(base.base0B, rgb(0x63D9B0));
+            assert_eq!(base.base0E, rgb(0xB9A0FF));
+            assert_eq!(base.base0A, rgb(0xFFC16C));
+            let theme = Theme::resolve_file(&palette);
             assert_eq!(theme.core.accent, color);
             #[cfg(feature = "terminal-graphics")]
             assert_eq!(theme.rack.desk().unwrap().select_ink, color);
