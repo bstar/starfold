@@ -19,7 +19,7 @@ theme = "catppuccin-mocha"
 `F8` and `Shift+F8` cycle the built-ins while it is running (`alt+t` and
 `alt+shift+t` also work). The footer
 briefly shows the selected theme. `"system"` follows the desktop through
-Stylix. The sixteen built-in ids are listed on
+Stylix. The built-in ids are listed on
 [the configuration page](configuration.md#theming).
 
 The shared themes are the same files STAR/AMP and STAR/CORD read, so setting a
@@ -47,6 +47,24 @@ Theme files can optionally supply a `[graphical]` table with `bg`, `inset_bg`,
 `fg`, `muted`, `accent`, `selected`, `border` and `error` hex colors. These roles
 keep native frame and file-area colors independent; ordinary cell clients keep
 the shared theme's roles. `graphical_palette = "classic"` still overrides them.
+
+## Playtronics Outline
+
+Set `theme = "playtronics"` under `[ui]` and keep `graphical_palette = "theme"`.
+FOLD reads the active Playtronics workspace's accent once a second. A workspace
+without an override uses the palette in STAR/WM's Playtronics config. The
+`auto` palette follows Omarchy's accent. Graphite orange is the fallback.
+
+In graphical mode, workspaces sit above the file panes so Preview can span the
+window. Switching themes restores the saved workspace layout. Click **Name**,
+**Size**, **Modified** or **Type** to sort that pane. Click again to reverse
+the order. Narrow panes omit columns that do not fit.
+
+Drag the divider to resize Preview. For images, folders and text, **Expand**
+or `i` gives Preview the available space while keeping the file list usable.
+**Restore** or `Esc` returns to the previous split. The close button folds
+Preview and `i` opens it again. Image scaling remains a separate choice.
+Select the compact Operations row to inspect the queue.
 
 ## Desktop chrome
 
