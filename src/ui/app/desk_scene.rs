@@ -698,6 +698,16 @@ impl App {
                 pane == 0 && !regions.workspace_sidebar,
                 pane + 1 == panes,
             );
+            // Both lists already have inset borders. Keep a single muted
+            // hairline between them, clear of the menu and preview divider.
+            if d.outline() && self.commander && pane == 0 {
+                let top = menu + 8;
+                let length = height.saturating_sub(top + 8);
+                if length > 0 && c.surface.width > 0 {
+                    let line = R::new(c.surface.width - 1, top, 1, length);
+                    c.surface.fill(line, &rack::hex(d.face.mix(d.shadow, 0.75)), 0);
+                }
+            }
             if d.outline() && pane + 1 == panes {
                 let start = if pane == 0 {
                     ["Places", "Filter", "Actions"].iter().map(|s| desk::width(s, FONT, false) + 28).sum::<u16>() + 16

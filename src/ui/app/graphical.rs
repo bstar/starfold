@@ -354,7 +354,10 @@ fn pixel_placements(
             continue;
         }
         if commander && source == regions.rect_of(ModuleId::Stack) {
-            for (pane, target) in placement::split(target, gap)
+            // Outline draws the divider inside the file area. The shared
+            // menu bar and its pointer mapping run across the entire width.
+            let pane_gap = if outline { 0 } else { gap };
+            for (pane, target) in placement::split(target, pane_gap)
                 .into_iter()
                 .enumerate()
             {
@@ -7111,7 +7114,7 @@ mod tests {
         app.graphical.as_mut().unwrap().skin_mode = true;
         fake.pump();
         app.tick();
-        for (width, columns) in [(1400u16, 140), (780, 78), (520, 65)] {
+        for (width, columns) in [(1571u16, 157), (1400, 140), (780, 78), (520, 65)] {
             let viewport = Viewport {
                 columns, rows: 40, width: width.into(), height: 800, generation: width.into(),
             };
@@ -7127,6 +7130,13 @@ mod tests {
                     let files = placements.iter().find(|p| p.source.y == stack.y).unwrap().target;
                     assert_eq!(tab.y + tab.height + 1, files.y);
                     assert_eq!(tab.height, 40);
+                    if app.commander {
+                        let right = placements.iter()
+                            .find(|p| p.source == pane_rect(stack, 1).into()).unwrap().target;
+                        assert_eq!(files.x + files.width, right.x);
+                        assert_eq!(files.width + right.width, width);
+                        assert!(files.width.abs_diff(right.width) <= 1);
+                    }
                 }
                 let hits = &app.graphical.as_ref().unwrap().rack_hits;
                 let buttons: Vec<_> = hits.iter().filter_map(|(rect, hit)| match hit {
