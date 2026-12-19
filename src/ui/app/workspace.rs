@@ -49,6 +49,7 @@ impl App {
                 });
                 context.layout.preview_open = tab.preview_open;
                 context.layout.native_preview_rows = tab.native_preview_rows;
+                context.layout.studio = tab.studio;
                 context.video = tab.video.clone().filter(|_| tab.preview_open);
                 let actual = &restored[index];
                 let same_location = tab
@@ -587,6 +588,7 @@ impl App {
             .into();
             tab.preview_open = layout.preview_open;
             tab.native_preview_rows = layout.native_preview_rows;
+            tab.studio = layout.studio;
             tab.video = if !layout.preview_open {
                 None
             } else if id == state.tabs.active().id {
@@ -888,6 +890,7 @@ mod tests {
         app.preview_scroll = 31;
         app.pending_preview_page = Some(8);
         app.layout.native_preview_rows = Some(17);
+        app.layout.studio = true;
         let video = session::VideoSession {
             path: PathBuf::from("/movies/film.mkv"),
             position: 42.125,
@@ -922,6 +925,7 @@ mod tests {
         assert!(restored.audio_path.is_none());
         assert!(restored.editor.is_none());
         assert_eq!(restored.layout.native_preview_rows, Some(17));
+        assert!(restored.layout.studio);
         assert_eq!(restored.resume_video, Some(video));
     }
     #[test]

@@ -2094,7 +2094,7 @@ impl App {
         }
         if self.commander {
             for (i, pane) in self.panes.iter().enumerate() {
-                let rows = panels::stack::visible_rows(pane_rect(stack_rect, i), 0, 0);
+                let rows = panels::stack::visible_rows(regions.pane(i), 0, 0);
                 let scroll = self.scroll.entry(pane.key).or_insert(0);
                 *scroll = starcore::list::clamp_scroll(pane.cursor, *scroll, rows);
             }
@@ -2607,6 +2607,13 @@ impl App {
             Action::NextTab => self.cycle_tab(1),
             Action::PreviousTab => self.cycle_tab(-1),
             Action::TabPicker => self.open_tab_picker(None),
+            Action::ToggleLayout => {
+                self.layout.studio = !self.layout.studio;
+                self.layout.preview_open = true;
+                self.layout.preview_expanded = false;
+                self.layout.preview_resize = None;
+                self.repaint = true;
+            }
             Action::ToggleView => {
                 if self.view.search_active {
                     self.core.send(Command::CloseSearch);
@@ -2994,7 +3001,7 @@ impl App {
         };
         let rows = match self.layout.focus() {
             ModuleId::Stack if self.commander => panels::stack::visible_rows(
-                pane_rect(regions.rect_of(ModuleId::Stack), self.active_pane),
+                regions.pane(self.active_pane),
                 0,
                 0,
             ),
@@ -3165,6 +3172,7 @@ impl App {
             }
             return;
         } else if self.layout.preview_open
+            && !regions.studio
             && kind == MouseEventKind::Down(MouseButton::Left)
             && !modal
             && self.bars.held().is_none()
@@ -3389,9 +3397,8 @@ impl App {
         }
 
         if self.commander && regions.hit(m.column, m.row) == Some(ModuleId::Stack) {
-            let area = regions.rect_of(ModuleId::Stack);
-            let pane = usize::from(m.column >= area.x + area.width / 2);
-            let rect = pane_rect(area, pane);
+            let pane = regions.pane_at(m.column, m.row);
+            let rect = regions.pane(pane);
             if !rect.contains((m.column, m.row).into()) {
                 return;
             }
@@ -4200,7 +4207,7 @@ impl App {
 
         if self.commander {
             for pane in 0..self.panes.len() {
-                let rect = pane_rect(regions.rect_of(ModuleId::Stack), pane);
+                let rect = regions.pane(pane);
                 let view = self.pane_view(pane);
                 // The spaced heading and the active marker fit exactly at 30
                 // columns without the dash. Keep the marker visible there.
@@ -4317,7 +4324,7 @@ impl App {
         if self.commander {
             for pane in 0..self.panes.len() {
                 panels::highlight_header_hotkeys(
-                    pane_rect(regions.rect_of(ModuleId::Stack), pane),
+                    regions.pane(pane),
                     ModuleId::Stack,
                     buf,
                     &self.theme,
@@ -4442,7 +4449,7 @@ impl App {
     /// back. Close enough for a blinking mark at the right edge of the row.
     fn filter_caret(&self, regions: &Regions) -> Option<(u16, u16)> {
         if self.commander {
-            let area = pane_rect(regions.rect_of(ModuleId::Stack), self.active_pane);
+            let area = regions.pane(self.active_pane);
             let split = panels::stack::split(header::body(area), 0, 0);
             return Some((split.rule.right().saturating_sub(2), split.rule.y));
         }
@@ -6315,6 +6322,37 @@ mod tests {
         app.tick();
         assert_eq!(app.layout.focus(), ModuleId::Preview);
         assert_eq!(app.core.state().preview.as_ref().unwrap().0, source);
+    }
+
+    #[test]
+    fn cells_studio_routes_clicks_and_recovers_after_a_small_terminal() {
+        let (mut app, fake, _dir) = app();
+        std::fs::write(fake.home().join("example.txt"), "example").unwrap();
+        app.core.send(Command::Reload);
+        fake.pump();
+        app.key(key('v'));
+        app.tick();
+        app.key(key('V'));
+        for width in [140, 80, 140] {
+            let area = Rect::new(0, 0, width, 48);
+            app.draw(area, &mut Buffer::empty(area));
+            let r = app.layout.last.as_ref().unwrap().clone();
+            assert_eq!(r.studio, width == 140);
+            assert!(app.layout.studio);
+            if r.studio {
+                assert!(r.pane(0).bottom() < r.pane(1).y);
+                assert!(r.pane(0).right() < r.rect_of(ModuleId::Preview).x);
+                for i in [1, 0] {
+                    let list = panels::stack::split(header::body(r.pane(i)), 0, 0).list;
+                    app.mouse(mouse(MouseEventKind::Down(MouseButton::Left), list.x + 4, list.y));
+                    app.mouse(mouse(MouseEventKind::Up(MouseButton::Left), list.x + 4, list.y));
+                    app.tick();
+                    assert_eq!(app.active_pane, i);
+                }
+            }
+        }
+        app.key(key('V'));
+        assert!(!app.layout.studio);
     }
 
     #[test]

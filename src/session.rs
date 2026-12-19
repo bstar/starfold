@@ -61,6 +61,7 @@ pub struct TabSession {
     pub preview_page: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub native_preview_rows: Option<u16>,
+    pub studio: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub video: Option<VideoSession>,
 }

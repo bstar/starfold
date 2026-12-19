@@ -151,6 +151,7 @@ _everywhere_
 
 | key | what it does |
 |---|---|
+| `V`            | balance / studio |
 | `v`            | fold / commander |
 | `b/e`          | places |
 | `B`            | bookmark directory |

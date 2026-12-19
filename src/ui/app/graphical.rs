@@ -180,7 +180,7 @@ fn pixel_placements(
     let deck = !preview.is_empty() && !operations.is_empty() && preview.y == operations.y;
     let stack = regions.rect_of(ModuleId::Stack);
     sources.push(regions.rect_of(ModuleId::Stack));
-    if !preview.is_empty() {
+    if !preview.is_empty() && !regions.studio {
         sources.push(if deck {
             Rect::new(
                 preview.x,
@@ -353,7 +353,20 @@ fn pixel_placements(
         if source.width == 0 || source.height == 0 || target.width == 0 || target.height == 0 {
             continue;
         }
-        if commander && source == regions.rect_of(ModuleId::Stack) {
+        if regions.studio && source == stack {
+            let width = (u32::from(target.width) * u32::from(stack.width)
+                / u32::from(regions.area.width)) as u16;
+            let start = width + 1;
+            result.push(Placement::new(preview.into(), R::new(target.x + start, target.y,
+                target.width.saturating_sub(start), target.height)));
+            if commander {
+                let top = target.height / 2;
+                result.push(Placement::new(regions.pane(0).into(), R::new(target.x, target.y, width, top)));
+                result.push(Placement::new(regions.pane(1).into(), R::new(target.x, target.y + top + 1, width, target.height.saturating_sub(top + 1))));
+            } else {
+                result.push(Placement::new(stack.into(), R::new(target.x, target.y, width, target.height)));
+            }
+        } else if commander && source == regions.rect_of(ModuleId::Stack) {
             // Outline draws the divider inside the file area. The shared
             // menu bar and its pointer mapping run across the entire width.
             let pane_gap = if outline { 0 } else { gap };
@@ -384,7 +397,10 @@ fn pixel_placements(
                 // The row between a title strip and its contents.
                 gap: if !desk {
                     gap
-                } else if p.source.y == stack.y && p.source.height == stack.height {
+                } else if (p.source.y == stack.y && p.source.height == stack.height && p.source.x < stack.right())
+                    || (regions.studio && p.source == regions.pane(1).into())
+                    || (regions.studio && p.source == regions.pane(0).into())
+                {
                     DESK_TITLE_GAP + toolbar_room
                 } else {
                     DESK_TITLE_GAP
@@ -804,14 +820,13 @@ impl App {
                 .map(|(_, hit)| *hit);
             if let Some(hit) = hit {
                 if self.commander && matches!(hit, RackHit::Word(_)) {
-                    if let Some(stack) = self
+                    if let Some(regions) = self
                         .layout
                         .last
                         .as_ref()
-                        .map(|r| r.rect_of(ModuleId::Stack))
-                        .filter(|r| r.contains((x, y).into()))
+                        .filter(|r| r.rect_of(ModuleId::Stack).contains((x, y).into()))
                     {
-                        self.focus_pane(usize::from(x >= stack.x + stack.width / 2));
+                        self.focus_pane(regions.pane_at(x, y));
                     }
                 }
                 self.rack_click(hit);
@@ -1061,10 +1076,58 @@ impl App {
             Some(Preview::Document(d)) => d.image.clone(),
             _ => None,
         };
-        let movie_body = video_image_body(
+        let mut movie_body = video_image_body(
             regions.rect_of(ModuleId::Preview),
             self.graphical.as_ref().unwrap().uses_pixel_layout(),
         );
+        let mut movie_zoom = 100;
+        if self.layout.outline && !showing_details && !movie_body.is_empty() {
+            if let Some(Preview::Video { poster, metadata, .. }) = self.view.preview.as_deref() {
+                if let Some(mut placement) = scene.placements.iter()
+                    .find(|p| p.source == regions.rect_of(ModuleId::Preview).into()).cloned()
+                {
+                    balance_video_padding(&mut placement);
+                    let bounds = |rect| rack_scene::pixel_bounds(rect, (1, 1), std::slice::from_ref(&placement));
+                    let source = f64::from(poster.width.max(1)) / f64::from(poster.height.max(1));
+                    if regions.studio && movie_body.height >= 18 {
+                        use starcore::native_surface::{PixelRect as R, Surface};
+                        use crate::ui::desk::{label, FONT};
+                        let available = bounds(movie_body);
+                        let spare = f64::from(available.height) - f64::from(available.width) / source;
+                        let rows = (spare * f64::from(movie_body.height) / f64::from(available.height.max(1)))
+                            .round().clamp(5., f64::from(movie_body.height / 2)) as u16;
+                        movie_body.height -= rows;
+                        let info = Rect::new(movie_body.x, movie_body.bottom(), movie_body.width, rows);
+                        let area = bounds(info);
+                        let (w, h) = (area.width.max(1), area.height.max(1));
+                        let mut surface = Surface::new(w, h, hex(self.theme.panel_bg)).with_bundled_ui_text();
+                        let secs = poster.duration as u64;
+                        let mut lines = vec![
+                            ("Picture", format!("{} × {}", poster.width, poster.height)),
+                            ("Duration", format!("{}:{:02}:{:02}", secs / 3600, secs / 60 % 60, secs % 60)),
+                            ("Audio", if poster.audio { "Available" } else { "None" }.to_owned()),
+                        ];
+                        lines.extend(metadata.fields.iter().take(5).map(|f| (f.label.as_str(), f.value.clone())));
+                        let pitch = (h / (lines.len() as u16 + 1)).clamp(18, 32);
+                        if w > 160 && h >= pitch {
+                            label(&mut surface, R::new(14, 0, w - 28, pitch), "Media details", self.theme.accent, FONT, true);
+                            for (i, (key, value)) in lines.into_iter().enumerate() {
+                                let y = (i as u16 + 1) * pitch;
+                                if y + pitch > h { break; }
+                                label(&mut surface, R::new(14, y, 100, pitch), key, self.theme.dim, FONT, false);
+                                label(&mut surface, R::new(120, y, w - 134, pitch), value, self.theme.panel_fg, FONT, false);
+                            }
+                        }
+                        scene.components.push(Component::Surface { rect: info.into(), surface });
+                    }
+                    // Centre-crop only the embedded Playtronics preview. Fullscreen
+                    // continues to present the entire frame.
+                    let target = bounds(movie_body);
+                    let ratio = f64::from(target.width.max(1)) / f64::from(target.height.max(1)) / source;
+                    movie_zoom = (100. * ratio.max(1. / ratio)).ceil().clamp(100., 400.) as u16;
+                }
+            }
+        }
         let rack_image = !self.layout.outline
             && self.graphical.as_ref().unwrap().uses_pixel_layout()
             && layout::rack_browser(regions)
@@ -1120,7 +1183,7 @@ impl App {
                 rect: rect.into(),
                 id: format!("video-{}-{}", video.session, video.generation),
                 png: None,
-                zoom: 100,
+                zoom: movie_zoom,
                 scale: starcore::terminal_graphics::protocol::ImageScale::Smooth,
             });
             return;
@@ -1143,7 +1206,9 @@ impl App {
                 rect: rect.into(),
                 id: id.clone(),
                 png: Some(png.clone()),
-                zoom: if showing_details || pdf {
+                zoom: if matches!(self.view.preview.as_deref(), Some(Preview::Video { .. })) {
+                    movie_zoom
+                } else if showing_details || pdf {
                     100
                 } else {
                     state.image_zoom.unwrap_or(100)
@@ -1761,7 +1826,7 @@ impl App {
             let pane_count = if self.commander { self.panes.len() } else { 1 };
             for pane in 0..pane_count {
                 let rect = if self.commander {
-                    pane_rect(regions.rect_of(ModuleId::Stack), pane)
+                    regions.pane(pane)
                 } else {
                     regions.rect_of(ModuleId::Stack)
                 };
@@ -2478,7 +2543,7 @@ impl App {
                     };
                     for pane in 0..count {
                         let rect = if count == 2 {
-                            pane_rect(regions.rect_of(module), pane)
+                            regions.pane(pane)
                         } else {
                             regions.rect_of(module)
                         };
@@ -2594,7 +2659,7 @@ impl App {
                 }
             }
             state.placements = scene.placements.clone();
-            if !modal && self.layout.preview_open {
+            if !modal && self.layout.preview_open && !regions.studio {
                 if let Some(p) = scene
                     .placements
                     .iter()
@@ -7103,6 +7168,52 @@ mod tests {
     }
 
     #[test]
+    fn studio_switch_projects_both_folders_and_restores_balance() {
+        use super::rack_scene::RackHit;
+        let mut cfg = Config::default();
+        cfg.ui.theme = "playtronics".into();
+        let (core, fake) = crate::ui::fake::handle(cfg.core());
+        let mut app = App::new(core, cfg, fake.home().join("config.toml"), None, Graphics::disabled());
+        app.enable_graphical();
+        app.graphical.as_mut().unwrap().pixel_layout = true;
+        app.graphical.as_mut().unwrap().skin_mode = true;
+        fake.pump();
+        app.tick();
+        let v = Viewport { columns: 147, rows: 68, width: 1471, height: 1360, generation: 1 };
+        for commander in [true, false] {
+            app.rack_click(RackHit::View(commander));
+            fake.pump();
+            app.tick();
+            for studio in [true, false] {
+                Controller::scene(&mut app, v);
+                let rect = app.graphical.as_ref().unwrap().rack_hits.iter()
+                    .find(|(_, hit)| matches!(hit, RackHit::Action(Action::ToggleLayout))).unwrap().0;
+                app.graphical_pointer("down", 0, rect.x + rect.width / 2, rect.y, 0);
+                let scene = Controller::scene(&mut app, v);
+                let r = app.layout.last.as_ref().unwrap();
+                assert_eq!(r.studio, studio);
+                if studio {
+                    let preview = r.rect_of(ModuleId::Preview);
+                    let stack = r.rect_of(ModuleId::Stack);
+                    assert!(preview.x >= stack.right() && preview.height == stack.height);
+                    assert!(scene.resize_handles.is_empty());
+                    for i in 0..if commander { 2 } else { 1 } {
+                        let source = if commander { r.pane(i) } else { stack };
+                        let p = scene.placements.iter().find(|p| p.source == source.into()).unwrap();
+                        assert_eq!(r.pane_at(source.x + 2, source.y + 4), i);
+                        assert!(p.target.height > 400);
+                    }
+                    for component in &scene.components {
+                        if let Component::Surface { surface, .. } = component {
+                            surface.validate().unwrap();
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn outline_view_switch_selects_each_mode_without_toggling_the_current_one() {
         use super::rack_scene::RackHit;
         let mut cfg = Config::default();
@@ -7563,7 +7674,8 @@ mod tests {
 
     #[test]
     fn movie_details_are_replaced_by_playback_without_changing_preview_height() {
-        let cfg = Config::default();
+        let mut cfg = Config::default();
+        cfg.ui.theme = "playtronics".into();
         let (core, fake) = crate::ui::fake::handle(cfg.core());
         let mut app = App::new(
             core,
@@ -7641,6 +7753,33 @@ mod tests {
             .iter()
             .any(|c| matches!(c, Component::Image { .. })));
         assert_eq!(app.layout.native_preview_rows, height);
+        let state = app.graphical.as_mut().unwrap();
+        state.pixel_layout = true;
+        state.skin_mode = true;
+        let v = Viewport { columns: 147, rows: 68, width: 1471, height: 1360, generation: 2 };
+        for studio in [false, true] {
+            app.layout.studio = studio;
+            let scene = Controller::scene(&mut app, v);
+            assert_eq!(app.layout.last.as_ref().unwrap().studio, studio);
+            let mut details = false;
+            let mut movie = false;
+            for component in &scene.components {
+                match component {
+                    Component::Surface { surface, .. } => {
+                        surface.validate().unwrap();
+                        details |= surface.nodes.iter().any(|n| matches!(n,
+                            starcore::native_surface::Primitive::Text { text, .. } if text == "Media details"));
+                    }
+                    Component::Image { zoom, .. } => {
+                        movie = true;
+                        assert!(*zoom >= 100 && (studio || *zoom > 100));
+                    }
+                    _ => {}
+                }
+            }
+            assert!(movie);
+            assert_eq!(details, studio);
+        }
     }
 
     #[test]

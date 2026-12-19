@@ -151,6 +151,7 @@ pub enum Action {
 
     // -- view --
     ToggleView,
+    ToggleLayout,
     Places,
     Bookmark,
     TogglePreview,
@@ -513,6 +514,12 @@ pub const BINDINGS: &[Binding] = &[
         group: "preview",
     },
     // -- view ----------------------------------------------------------------
+    Binding {
+        action: Action::ToggleLayout,
+        keys: "V",
+        label: "balance / studio",
+        group: "view",
+    },
     Binding {
         action: Action::ToggleView,
         keys: "v",

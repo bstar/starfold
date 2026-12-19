@@ -528,9 +528,9 @@ impl App {
         }
         let stack = regions.rect_of(ModuleId::Stack);
         if layout::rack_browser(regions) && stack.contains((x, y).into()) {
-            let pane = usize::from(self.commander && x >= stack.x + stack.width / 2);
+            let pane = regions.pane_at(x, y) * usize::from(self.commander);
             let rect = if self.commander {
-                pane_rect(stack, pane)
+                regions.pane(pane)
             } else {
                 stack
             };
@@ -901,7 +901,7 @@ impl App {
         };
         for pane in 0..panes {
             let rect = if self.commander {
-                pane_rect(stack, pane)
+                regions.pane(pane)
             } else {
                 stack
             };

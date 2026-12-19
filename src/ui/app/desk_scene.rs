@@ -316,7 +316,9 @@ pub(super) fn pane(
             reserve,
         );
     }
-    if d.outline() && title.starts_with("PREVIEW") && width >= 64 {
+    if d.outline() && title.starts_with("PREVIEW") && width >= 64
+        && !scene.placements.iter().any(|p| p.source.y == rect.y && p.source.x < rect.x)
+    {
         c.surface.fill(R::new((width - 48) / 2, 0, 48, 3), &rack::hex(d.dim), 1);
     }
     if let Some(r) = close {
@@ -678,7 +680,7 @@ impl App {
         let mut tracks = Vec::new();
         for pane in 0..panes {
             let rect = if self.commander {
-                pane_rect(stack, pane)
+                regions.pane(pane)
             } else {
                 stack
             };
@@ -700,7 +702,7 @@ impl App {
             );
             // Both lists already have inset borders. Keep a single muted
             // hairline between them, clear of the menu and preview divider.
-            if d.outline() && self.commander && pane == 0 {
+            if d.outline() && self.commander && pane == 0 && !regions.studio {
                 let top = menu + 8;
                 let length = height.saturating_sub(top + 8);
                 if length > 0 && c.surface.width > 0 {
@@ -712,6 +714,16 @@ impl App {
                 let start = if pane == 0 {
                     ["Places", "Filter", "Actions"].iter().map(|s| desk::width(s, FONT, false) + 28).sum::<u16>() + 16
                 } else { PAD };
+                let mut start = start;
+                let label = if self.layout.studio { "Studio" } else { "Balance" };
+                let width = desk::width("Balance", FONT, false) + 30;
+                let reserved = desk::width("Help", FONT, false) + 24 + 72 + 12;
+                if c.sides().1 >= start + width + reserved && menu >= 26 {
+                    let h = (menu - 12).min(30);
+                    let face = R::new(start, (menu - 2 - h) / 2, width, h);
+                    c.push_button(&d, face, label, RackHit::Action(Action::ToggleLayout), self.layout.studio, (rect.y, 2));
+                    start += width + 12;
+                }
                 view_switch(&mut c, &d, menu, self.commander, start);
             }
             let view = if self.commander {

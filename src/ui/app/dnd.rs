@@ -29,7 +29,7 @@ impl App {
             return None;
         }
         let pane = if self.commander {
-            pane_rect(stack, usize::from(x >= stack.x + stack.width / 2))
+            regions.pane(regions.pane_at(x, y))
         } else {
             stack
         };
@@ -63,9 +63,8 @@ impl App {
             return;
         }
 
-        let area = regions.rect_of(ModuleId::Stack);
         let (bar, stack_index) = if self.commander {
-            let pane = usize::from(x >= area.x + area.width / 2);
+            let pane = regions.pane_at(x, y);
             (Bar::Commander(pane), pane + 1)
         } else {
             (Bar::Stack, 0)
@@ -123,9 +122,8 @@ impl App {
         {
             return;
         }
-        let area = regions.rect_of(ModuleId::Stack);
         let (bar, stack_index) = if self.commander {
-            let pane = usize::from(x >= area.x + area.width / 2);
+            let pane = regions.pane_at(x, y);
             (Bar::Commander(pane), pane + 1)
         } else {
             (Bar::Stack, 0)
@@ -1064,8 +1062,8 @@ impl App {
         }
         let area = regions.rect_of(ModuleId::Stack);
         if self.commander {
-            let pane = usize::from(x >= area.x + area.width / 2);
-            let rect = pane_rect(area, pane);
+            let pane = regions.pane_at(x, y);
+            let rect = regions.pane(pane);
             let hit = panels::stack::hit(rect, &self.pane_view(pane), x, y)?;
             if let panels::stack::Hit::Row(row) = hit {
                 Some((pane + 1, row))
@@ -1100,8 +1098,8 @@ impl App {
         }
         let area = regions.rect_of(ModuleId::Stack);
         let (stack_index, rect): (usize, Rect) = if self.commander {
-            let pane = usize::from(x >= area.x + area.width / 2);
-            (pane + 1, pane_rect(area, pane))
+            let pane = regions.pane_at(x, y);
+            (pane + 1, regions.pane(pane))
         } else {
             (0, area)
         };

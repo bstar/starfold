@@ -78,6 +78,7 @@ pub const DESK_MIN_ROWS: u16 = STACK_MIN_ROWS + COLLAPSED_ROWS + 4 + 1 + 2 + 2;
 pub struct Regions {
     /// The whole of it, padding already taken off.
     pub area: Rect,
+    pub studio: bool,
     /// One rect per module, indexed by [`ModuleId::index`], in [`COLUMN`]
     /// order. Native rows occupy the browser width beside workspace navigation.
     modules: [Rect; 3],
@@ -92,6 +93,23 @@ pub struct Regions {
 }
 
 impl Regions {
+    pub fn pane(&self, index: usize) -> Rect {
+        let stack = self.rect_of(ModuleId::Stack);
+        if !self.studio {
+            return pane_rect(stack, index);
+        }
+        let top = stack.height.saturating_sub(1) / 2;
+        if index == 0 {
+            Rect { height: top, ..stack }
+        } else {
+            Rect { y: stack.y + top + 1, height: stack.height - top - 1, ..stack }
+        }
+    }
+
+    pub fn pane_at(&self, x: u16, y: u16) -> usize {
+        usize::from(self.pane(1).contains((x, y).into()))
+    }
+
     pub fn rect_of(&self, m: ModuleId) -> Rect {
         self.modules[m.index()]
     }
@@ -122,6 +140,7 @@ pub struct LayoutState {
     pub desk: bool,
     /// Outline keeps workspaces above both panes and gives Preview the full width.
     pub outline: bool,
+    pub studio: bool,
     /// Temporary expansion never overwrites the user's divider position.
     pub preview_expanded: bool,
     /// An embedded player reserves ten body rows when possible, five at
@@ -161,6 +180,7 @@ impl LayoutState {
             native_rack: false,
             desk: false,
             outline: false,
+            studio: false,
             preview_expanded: false,
             audio_active: false,
             editor_active: false,
@@ -307,6 +327,19 @@ impl LayoutState {
                 } else {
                     Visibility::Hidden
                 });
+            // Keep the preference when a small viewport or expanded media
+            // temporarily needs the full-width preview.
+            if self.studio && self.outline && self.preview_open && !self.preview_expanded
+                && !self.audio_active && self.native_preview_rows != Some(u16::MAX)
+                && body.width >= 100 && body.height.saturating_sub(ops + gap) >= 2 * stack_floor + 1
+            {
+                let files = Node::pane(ModuleId::Stack)
+                    .width(Size::fixed((body.width / 5 * 2).max(48)));
+                let side = Node::row(vec![files, Node::pane(ModuleId::Preview)]).gap(gap);
+                let tree = Node::column(vec![side, operations]).gap(gap);
+                self.finish(tree, body, area, status, tabs);
+                return self.last.as_ref();
+            }
             let tree = Node::column(vec![
                 Node::pane(ModuleId::Stack).height(Size::fixed(stack_rows)),
                 preview,
@@ -372,6 +405,19 @@ impl LayoutState {
             self.native_preview_rows
                 .unwrap_or_else(|| self.preview_rows.min(room / 2))
         };
+        if self.studio && !self.native_rack && self.preview_open && !self.audio_active
+            && body.width >= 100
+            && body.height.saturating_sub(ops_floor + ops_desired + 1) >= 2 * STACK_MIN_ROWS + 1
+        {
+            let files = Node::pane(ModuleId::Stack)
+                .width(Size::fixed((body.width / 5 * 2).max(48)));
+            let side = Node::row(vec![files, Node::pane(ModuleId::Preview)]).gap(1);
+            let operations = Node::pane(ModuleId::Operations)
+                .height(Size::fixed(ops_floor + ops_desired))
+                .focus(FocusPolicy::Direct);
+            self.finish(Node::column(vec![side, operations]).gap(1), body, area, status, tabs);
+            return self.last.as_ref();
+        }
         let preview = Node::pane(ModuleId::Preview)
             .height(Size::bounded(
                 collapsed_rows,
@@ -418,6 +464,7 @@ impl LayoutState {
         self.focus.reconcile(&panes);
         self.last = Some(Regions {
             area,
+            studio: modules[ModuleId::Preview.index()].x > modules[ModuleId::Stack.index()].x && self.studio,
             modules,
             panes,
             status,
@@ -434,6 +481,7 @@ impl LayoutState {
         let Some(regions) = &self.last else {
             return false;
         };
+        if regions.studio { return false; }
         let extra = starcore::chrome::frame::extra_rows();
         let rows = regions
             .rect_of(ModuleId::Preview)
