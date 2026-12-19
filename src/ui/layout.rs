@@ -120,6 +120,10 @@ pub struct LayoutState {
     /// A period desktop keeps its own layout down to the smallest window it
     /// can draw, rather than changing to the compact one on the way there.
     pub desk: bool,
+    /// Outline keeps workspaces above both panes and gives Preview the full width.
+    pub outline: bool,
+    /// Temporary expansion never overwrites the user's divider position.
+    pub preview_expanded: bool,
     /// An embedded player reserves ten body rows when possible, five at
     /// the terminal floor, temporarily borrowing rows from the file list.
     pub audio_active: bool,
@@ -156,6 +160,8 @@ impl LayoutState {
             workspace_sidebar: false,
             native_rack: false,
             desk: false,
+            outline: false,
+            preview_expanded: false,
             audio_active: false,
             editor_active: false,
             ops_active: false,
@@ -177,6 +183,9 @@ impl LayoutState {
     /// it, and draws the progress bar on its one summary line instead of a
     /// queue count.
     pub fn regions(&mut self, full: Rect, pad: (u16, u16), queued: u16) -> Option<&Regions> {
+        if !self.outline || !self.preview_open || self.audio_active || self.editor_active {
+            self.preview_expanded = false;
+        }
         let area = inset(full, pad);
         if self.last.as_ref().is_some_and(|last| last.area != area) {
             self.preview_resize = None;
@@ -207,6 +216,7 @@ impl LayoutState {
             ..area
         };
         let sidebar = self.workspace_sidebar
+            && !self.outline
             && self.native_rack
             && self.tabs_visible
             && if desk {
@@ -241,7 +251,9 @@ impl LayoutState {
             let has_work = queued > 0 || self.ops_active;
             let stack_floor = STACK_MIN_ROWS + extra;
             let ops = if has_work {
-                if body.height >= 42 {
+                if self.outline && self.focus() != ModuleId::Operations {
+                    2
+                } else if body.height >= 42 {
                     14
                 } else {
                     6
@@ -261,16 +273,21 @@ impl LayoutState {
             // pixel area, adding padding around the fixed-size filenames.
             let logical_height = body.height;
             let available = logical_height.saturating_sub(stack_floor + ops + gaps);
+            let default_rows = if self.outline {
+                logical_height / 2
+            } else {
+                logical_height * 2 / 5
+            };
             let requested = if !self.preview_open {
                 collapsed_rows
-            } else if self.editor_active {
+            } else if self.editor_active || self.preview_expanded {
                 available
             } else if self.audio_active {
                 collapsed_rows + 9
             } else {
                 self.native_preview_rows
                     .map(|r| r.saturating_add(collapsed_rows))
-                    .unwrap_or_else(|| (logical_height * 2 / 5).max(collapsed_rows))
+                    .unwrap_or(default_rows.max(collapsed_rows))
             };
             let preview_rows = requested.min(available).max(collapsed_rows);
             let stack_rows = logical_height.saturating_sub(preview_rows + ops + gaps);
@@ -442,6 +459,7 @@ impl LayoutState {
         };
         let rows = capture.size_at(y);
         let changed = self.native_preview_rows != Some(rows);
+        self.preview_expanded = false;
         self.native_preview_rows = Some(rows);
         changed
     }
@@ -534,6 +552,22 @@ fn inset(area: Rect, pad: (u16, u16)) -> Rect {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn outline_expands_the_queue_only_on_focus() {
+        let _padding = starcore::chrome::frame::padding_scope(true);
+        let mut layout = LayoutState::new(10, 8, 3);
+        layout.native_rack = true;
+        layout.desk = true;
+        layout.outline = true;
+        let area = Rect::new(0, 0, 140, 50);
+        for (focus, rows) in [(ModuleId::Stack, 2), (ModuleId::Operations, 14), (ModuleId::Preview, 2)] {
+            layout.focus_set(focus);
+            let regions = layout.regions(area, (0, 0), 3).unwrap();
+            assert_eq!(regions.rect_of(ModuleId::Operations).height, rows);
+            assert_eq!(regions.rect_of(ModuleId::Preview).width, area.width);
+        }
+    }
 
     #[test]
     fn native_rows_collapse_and_expanded_content_keeps_full_width() {

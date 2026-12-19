@@ -1,17 +1,28 @@
-//! Period desktop chrome for graphical mode: OS/2 Warp 4 and NeXTSTEP.
-//!
-//! A theme opts in with `[graphical] chrome = "warp"` or `"nextstep"`. Both
-//! share one layout -- a menu bar, a toolbar with the path in a sunken field,
-//! a column list with raised headers and a status bar of sunken fields -- and
-//! differ in their bevels, selection and scroller, which is what this module
-//! holds. Everything is drawn in physical pixels with the bundled sans face.
+//! Native desktop controls for Playtronics Outline and CORE's period desktops.
+//! They share geometry and pointer mapping, with styling chosen by the theme.
 use super::rack::{hex, Colors};
 use starcore::native_surface::{PixelRect as R, Primitive, Surface};
 use starcore::theme::color::Rgb;
 
-/// Which desktop a theme's `[graphical] chrome` key names: STAR/CORE's one
-/// list of period chromes, shared with STAR/AMP and the desktop itself.
-pub use starcore::theme::desktop::Chrome;
+use starcore::theme::desktop::Chrome as Desktop;
+
+/// Outline is local to FOLD. Keep CORE's desktop ids intact for AMP.
+#[derive(Clone, Copy, Debug, PartialEq, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Chrome {
+    Outline,
+    #[serde(untagged)]
+    Desktop(Desktop),
+}
+
+impl Chrome {
+    pub fn player_chrome(self) -> Option<&'static str> {
+        match self {
+            Self::Outline => None,
+            Self::Desktop(d) => Some(d.id()),
+        }
+    }
+}
 
 /// Body text, in physical pixels.
 pub const FONT: u16 = 13;
@@ -57,7 +68,28 @@ impl Desk {
         let white = Rgb::new(255, 255, 255);
         let black = Rgb::new(0, 0, 0);
         match chrome {
-            Chrome::Warp => {
+            Chrome::Outline => {
+                let [r, g, b] = p.style().palette.border;
+                let line = Rgb::new(r, g, b);
+                Self {
+                    chrome,
+                    face: p.frame,
+                    light: line,
+                    shadow: line,
+                    dark: line,
+                    ink: p.foreground,
+                    dim: p.muted,
+                    field: p.inset,
+                    list: p.inset,
+                    select: p.selected_bg(p.inset),
+                    select_ink: p.accent,
+                    title: p.accent,
+                    title_ink: p.accent,
+                    folder: p.muted,
+                    trough: p.inset,
+                }
+            }
+            Chrome::Desktop(Desktop::Warp) => {
                 let select = p.selection.unwrap_or(Rgb::new(0, 0, 128));
                 Self {
                     chrome,
@@ -77,7 +109,7 @@ impl Desk {
                     trough: p.frame.mix(white, 0.5),
                 }
             }
-            Chrome::Nextstep => {
+            Chrome::Desktop(Desktop::Nextstep) => {
                 let select = p.selection.unwrap_or(white);
                 Self {
                     chrome,
@@ -102,8 +134,12 @@ impl Desk {
         }
     }
 
+    pub fn outline(&self) -> bool {
+        self.chrome == Chrome::Outline
+    }
+
     fn next(&self) -> bool {
-        self.chrome == Chrome::Nextstep
+        self.chrome == Chrome::Desktop(Desktop::Nextstep)
     }
 
     /// The scroller sits on the left of a NeXTSTEP list.
@@ -179,7 +215,9 @@ impl Desk {
             return;
         }
         s.fill(R::new(x, y, width, 1), &hex(self.shadow), 0);
-        s.fill(R::new(x, y + 1, width, 1), &hex(self.light), 0);
+        if !self.outline() {
+            s.fill(R::new(x, y + 1, width, 1), &hex(self.light), 0);
+        }
     }
 
     /// A push button. Warp buttons carry a dark outer shadow and darken when
@@ -208,6 +246,13 @@ impl Desk {
     /// The face alone, for a button that carries a drawing. Returns the area
     /// inside its bevel.
     pub fn button_face(&self, s: &mut Surface, r: R, pressed: bool) -> R {
+        if self.outline() {
+            let line = if pressed { self.title } else { self.shadow };
+            s.fill(r, &hex(line), 3);
+            let body = inset(r, 1);
+            s.fill(body, &hex(if pressed { self.select } else { self.face }), 2);
+            return body;
+        }
         if self.next() {
             if pressed {
                 self.sink(s, r, self.light);
@@ -237,7 +282,11 @@ impl Desk {
         if r.width < 8 || r.height < 8 {
             return;
         }
-        let ink = if focused {
+        let ink = if self.outline() {
+            s.fill(r, &hex(self.face), 0);
+            s.fill(R::new(r.x, r.y + r.height - 1, r.width, 1), &hex(self.shadow), 0);
+            if focused { self.title } else { self.dim }
+        } else if focused {
             self.raise_on(s, r, self.title);
             self.title_ink
         } else {
@@ -262,6 +311,15 @@ impl Desk {
     /// A close box: a button with a crisp X, the same under every window
     /// manager. Returns the box as drawn, which may be a pixel wider.
     pub fn close(&self, s: &mut Surface, r: R) -> R {
+        if self.outline() && r.width >= 12 && r.height >= 12 {
+            let x = r.x + (r.width - 12) / 2;
+            let y = r.y + (r.height - 12) / 2;
+            for (dx, dy) in [(0, 0), (9, 0), (0, 9), (9, 9)] {
+                s.fill(R::new(x + dx, y + dy, 3, 3), &hex(self.dim), 0);
+            }
+            s.fill(R::new(x + 4, y + 4, 4, 4), &hex(self.dim), 0);
+            return r;
+        }
         // The X is drawn on the pixel grid, as STAR/WM draws its own: a
         // one-pixel diagonal core with half-tone shoulders, `n` square and
         // symmetric both ways. It sits exactly mid-face only when the face's
@@ -309,6 +367,11 @@ impl Desk {
             return;
         }
         let line = hex(Rgb::new(0, 0, 0));
+        if self.outline() {
+            self.frame(s, R::new(x + 1, y + 4, 14, 10), self.dim, self.dim);
+            s.fill(R::new(x + 1, y + 2, 6, 2), &hex(self.dim), 0);
+            return;
+        }
         let face = hex(self.folder);
         s.fill(R::new(x, y + 2, 6, 1), &line, 0);
         s.fill(R::new(x, y + 3, 7, 1), &line, 0);
@@ -324,6 +387,11 @@ impl Desk {
             return;
         }
         let line = hex(Rgb::new(0, 0, 0));
+        if self.outline() {
+            self.frame(s, R::new(x + 3, y + 1, 10, 12), self.dim, self.dim);
+            s.fill(R::new(x + 5, y + 5, 6, 1), &hex(self.dim), 0);
+            return;
+        }
         let paper = hex(Rgb::new(255, 255, 255));
         s.fill(R::new(x + 3, y, 7, 14), &line, 0);
         s.fill(R::new(x + 10, y + 3, 3, 11), &line, 0);
@@ -338,6 +406,10 @@ impl Desk {
     /// NeXTSTEP's white selection carries none.
     pub fn focus(&self, s: &mut Surface, r: R) {
         if self.next() || r.width < 12 || r.height < 8 {
+            return;
+        }
+        if self.outline() {
+            s.fill(R::new(r.x, r.y, 2, r.height), &hex(self.title), 0);
             return;
         }
         let i = inset(r, 2);
@@ -360,6 +432,9 @@ impl Desk {
     /// face, the labels in the desktop's type. The surface must carry the
     /// bundled UI text.
     pub fn dress_transport(&self, s: &mut Surface) {
+        if self.outline() {
+            return;
+        }
         let mut faces = Vec::new();
         for node in &mut s.nodes {
             match node {
@@ -649,7 +724,7 @@ impl Desk {
 
     /// A list header's sort direction: a bare triangle, no button face.
     pub fn sort_mark(&self, s: &mut Surface, r: R, up: bool) {
-        triangle(s, r, up, self.ink);
+        triangle(s, r, up, if self.outline() { self.title } else { self.ink });
     }
 
     /// A scroller's trough.
@@ -659,6 +734,10 @@ impl Desk {
 
     /// A scroller's knob. NeXTSTEP's carries a dimple.
     pub fn knob(&self, s: &mut Surface, r: R) {
+        if self.outline() {
+            s.fill(inset(r, 2), &hex(self.dim), 3);
+            return;
+        }
         self.raise(s, r);
         if self.next() && r.width >= 12 && r.height >= 12 {
             let x = r.x + r.width / 2 - 3;
@@ -852,14 +931,14 @@ pub fn width(text: &str, size: u16, bold: bool) -> u16 {
 mod tests {
     use super::*;
 
-    fn desk(chrome: Chrome) -> Desk {
+    fn desk(chrome: Desktop) -> Desk {
         let theme = crate::ui::theme::tests_support::theme(chrome.theme());
         theme.rack.desk().expect("a desktop theme")
     }
 
     #[test]
     fn every_control_stays_inside_its_surface() {
-        for &chrome in Chrome::ALL {
+        for &chrome in Desktop::ALL {
             let d = desk(chrome);
             let mut s = Surface::new(200, 120, hex(d.face)).with_bundled_ui_text();
             d.raise(&mut s, R::new(0, 0, 200, 24));
@@ -881,8 +960,8 @@ mod tests {
 
     #[test]
     fn the_two_desktops_differ_where_their_originals_did() {
-        let warp = desk(Chrome::Warp);
-        let next = desk(Chrome::Nextstep);
+        let warp = desk(Desktop::Warp);
+        let next = desk(Desktop::Nextstep);
         assert_eq!(warp.select, Rgb::new(0, 0, 128));
         assert_eq!(warp.select_ink, Rgb::new(255, 255, 255));
         assert!(!warp.scroller_left());
@@ -905,7 +984,7 @@ mod tests {
     fn a_close_box_is_an_x_centred_on_its_face() {
         let paths = |s: &Surface| s.nodes.iter().filter(|n| matches!(n, Primitive::Path { .. })).count();
         // Exactly centred on the button's face in either chrome.
-        for &chrome in Chrome::ALL {
+        for &chrome in Desktop::ALL {
             let d = desk(chrome);
             for r in [
                 R::new(70, 10, 12, 12),

@@ -1037,7 +1037,8 @@ impl App {
             regions.rect_of(ModuleId::Preview),
             self.graphical.as_ref().unwrap().uses_pixel_layout(),
         );
-        let rack_image = self.graphical.as_ref().unwrap().uses_pixel_layout()
+        let rack_image = !self.layout.outline
+            && self.graphical.as_ref().unwrap().uses_pixel_layout()
             && layout::rack_browser(regions)
             && regions.rect_of(ModuleId::Preview).height >= 14
             && matches!(self.view.preview.as_deref(), Some(Preview::Image { .. }));
@@ -6201,6 +6202,12 @@ mod tests {
 
     #[test]
     fn a_desk_list_header_click_sorts_by_its_column_and_again_reverses() {
+        for theme in ["os2-warp", "playtronics"] {
+            check_sort_headers(theme);
+        }
+    }
+
+    fn check_sort_headers(theme: &str) {
         use crate::fold::sort::SortKey;
         fn click_header(app: &mut App, pane: usize, key: SortKey) {
             let viewport = Viewport {
@@ -6244,7 +6251,7 @@ mod tests {
             None,
             Graphics::disabled(),
         );
-        app.theme = crate::ui::theme::tests_support::theme("os2-warp");
+        app.theme = crate::ui::theme::tests_support::theme(theme);
         app.enable_graphical();
         app.graphical.as_mut().unwrap().pixel_layout = true;
         fake.pump();
@@ -6285,6 +6292,15 @@ mod tests {
         app.tick();
         assert!(app.panes[1].sort.reverse);
         assert!(!app.panes[0].sort.reverse);
+        for key in [SortKey::Type, SortKey::Size, SortKey::Time, SortKey::Name] {
+            for reverse in [false, true] {
+                click_header(&mut app, 0, key);
+                fake.pump();
+                app.tick();
+                assert_eq!((app.panes[0].sort.key, app.panes[0].sort.reverse), (key, reverse));
+                assert_eq!((app.panes[1].sort.key, app.panes[1].sort.reverse), (SortKey::Time, true));
+            }
+        }
     }
 
     #[test]
@@ -7055,6 +7071,77 @@ mod tests {
             );
             assert!(!app.theme.graphical_rows);
         }
+    }
+
+    #[test]
+    fn outline_keeps_the_image_and_preview_full_width() {
+        use starcore::terminal_graphics::renderer::{RenderMessage, Renderer};
+        let mut cfg = Config::default();
+        cfg.ui.theme = "playtronics".into();
+        cfg.ui.workspace_navigation = crate::config::WorkspaceNavigation::Sidebar;
+        let (core, fake) = crate::ui::fake::handle(cfg.core());
+        let mut app = App::new(core, cfg, fake.home().join("config.toml"), None, Graphics::disabled());
+        app.enable_graphical();
+        app.graphical.as_mut().unwrap().pixel_layout = true;
+        app.graphical.as_mut().unwrap().skin_mode = true;
+        let file = fake.fixture.path("pictures/harbour.png");
+        app.core.send(Command::RestoreCommander {
+            dirs: [fake.fixture.path("pictures"), fake.home().to_path_buf()],
+            active: 0,
+            enabled: true,
+        });
+        fake.pump();
+        app.tick();
+        app.core.send(Command::Preview(file));
+        fake.pump();
+        app.tick();
+        let viewport = Viewport { columns: 140, rows: 50, width: 1400, height: 1000, generation: 1 };
+        let mut scene = Controller::scene(&mut app, viewport);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while app.graphical.as_ref().unwrap().image.is_none() {
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(10));
+            app.tick();
+            scene = Controller::scene(&mut app, viewport);
+        }
+        assert!(app.layout.outline);
+        let regions = app.layout.last.as_ref().unwrap();
+        let preview = regions.rect_of(ModuleId::Preview);
+        assert_eq!(preview.width, regions.area.width);
+        assert!(!regions.workspace_sidebar);
+        let target = scene.placements.iter().find(|p| p.source == preview.into()).unwrap().target;
+        assert_eq!(u32::from(target.width), viewport.width);
+        assert!(scene.components.iter().any(|c| matches!(c,
+            Component::Image { rect, .. } if rect.width >= preview.width - 4
+        )));
+        for component in &scene.components {
+            if let Component::Surface { surface, .. } = component {
+                surface.validate().unwrap();
+            }
+        }
+        if let Some(dir) = std::env::var_os("STARFOLD_RACK_CAPTURES") {
+            let mut renderer = Renderer::spawn().unwrap();
+            renderer.scene(&scene).unwrap();
+            loop {
+                match renderer.output.recv_timeout(Duration::from_secs(20)).unwrap() {
+                    RenderMessage::Frame { pixels: Some(image), .. } => {
+                        std::fs::create_dir_all(&dir).unwrap();
+                        image.save(PathBuf::from(dir).join("playtronics.png")).unwrap();
+                        break;
+                    }
+                    RenderMessage::Error { message } => panic!("{message}"),
+                    _ => {}
+                }
+            }
+        }
+        let key = |code| KeyEvent::new(code, starcore::crossterm::event::KeyModifiers::NONE);
+        app.key(key(KeyCode::Char('i')));
+        Controller::scene(&mut app, viewport);
+        let enlarged = app.layout.last.as_ref().unwrap().rect_of(ModuleId::Preview);
+        assert!(enlarged.height > preview.height);
+        app.key(key(KeyCode::Esc));
+        Controller::scene(&mut app, viewport);
+        assert_eq!(app.layout.last.as_ref().unwrap().rect_of(ModuleId::Preview), preview);
     }
 
     #[test]

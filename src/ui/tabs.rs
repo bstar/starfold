@@ -340,11 +340,14 @@ pub fn numbered(
     active: TabId,
     offset: &mut usize,
     _buf: &mut Buffer,
-    _theme: &Theme,
+    theme: &Theme,
 ) -> Vec<(Rect, Hit)> {
     let active_index = items.iter().position(|i| i.id == active).unwrap_or(0);
     *offset = (*offset).min(active_index);
-    let available = area.width.saturating_sub(24);
+    // Outline always keeps its tabs above Preview. Leave the saved layout
+    // preference untouched for the other themes.
+    let controls = if theme.outline() { 12 } else { 24 };
+    let available = area.width.saturating_sub(controls);
     let width = |item: &Item| {
         (starcore::wrap::width_of(&item.label) + 14)
             .clamp(20, 48)
@@ -369,11 +372,13 @@ pub fn numbered(
         hits.push((Rect::new(x, area.y, w, area.height), Hit::Tab(item.id)));
         x += w;
     }
-    if area.width >= 24 {
-        hits.push((
-            Rect::new(area.right() - 24, area.y, 12, area.height),
-            Hit::NavigationMode,
-        ));
+    if area.width >= controls {
+        if !theme.outline() {
+            hits.push((
+                Rect::new(area.right() - 24, area.y, 12, area.height),
+                Hit::NavigationMode,
+            ));
+        }
         hits.push((
             Rect::new(area.right() - 12, area.y, 4, area.height),
             Hit::New,

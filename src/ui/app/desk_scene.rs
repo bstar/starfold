@@ -249,6 +249,9 @@ pub(super) fn pane(
             reserve,
         );
     }
+    if d.outline() && title.starts_with("PREVIEW") && width >= 64 {
+        c.surface.fill(R::new((width - 48) / 2, 0, 48, 3), &rack::hex(d.dim), 1);
+    }
     if let Some(r) = close {
         // Flush right, where a window's own close box sits.
         let r = d.close(&mut c.surface, r);
@@ -937,7 +940,12 @@ impl App {
                     continue;
                 }
                 let head = R::new(x, head_y, w, head_height);
-                d.raise(&mut c.surface, head);
+                if d.outline() {
+                    c.surface.fill(head, &rack::hex(d.list), 0);
+                    d.groove(&mut c.surface, x, head_y + head_height.saturating_sub(1), w);
+                } else {
+                    d.raise(&mut c.surface, head);
+                }
                 c.hits.push((
                     c.cells(head, list.y - 1, 1),
                     RackHit::Pane(pane, Action::SortBy(key)),
@@ -963,10 +971,15 @@ impl App {
                         text_rect.x += SORT_MARK + 2;
                     }
                 }
-                if right_aligned {
-                    desk::label_right(&mut c.surface, text_rect, text, d.ink, FONT, false);
+                let ink = if d.outline() {
+                    if sort.key == key { d.title } else { d.dim }
                 } else {
-                    desk::label(&mut c.surface, text_rect, text, d.ink, FONT, false);
+                    d.ink
+                };
+                if right_aligned {
+                    desk::label_right(&mut c.surface, text_rect, text, ink, FONT, false);
+                } else {
+                    desk::label(&mut c.surface, text_rect, text, ink, FONT, false);
                 }
             }
             for (index, row) in view
@@ -983,7 +996,7 @@ impl App {
                     c.surface
                         .fill(R::new(x0, y, available, h), &rack::hex(d.select), 0);
                     d.focus(&mut c.surface, R::new(x0, y, available, h));
-                    (d.select_ink, d.select_ink)
+                    (d.select_ink, if d.outline() { d.dim } else { d.select_ink })
                 } else {
                     if marked {
                         c.surface.fill(
@@ -994,6 +1007,9 @@ impl App {
                     }
                     (d.ink, d.dim)
                 };
+                if d.outline() && marked && h >= 6 {
+                    c.surface.fill(R::new(x0 + 4, y + (h - 5) / 2, 5, 5), &rack::hex(d.title), 1);
+                }
                 if h >= 14 {
                     let icon_y = y + (h - 14) / 2;
                     if row.kind == Kind::Dir {

@@ -12,6 +12,8 @@
 //! palettes and asserted legible by a test, is a few hundred colours that
 //! are all correct.
 
+mod playtronics;
+
 use std::ops::Deref;
 
 use serde::{Deserialize, Serialize};
@@ -261,7 +263,14 @@ pub struct Theme {
 }
 
 impl Theme {
-    /// Whether graphical mode draws a period desktop's chrome.
+    pub fn outline(&self) -> bool {
+        #[cfg(feature = "terminal-graphics")]
+        return self.rack.chrome == Some(super::desk::Chrome::Outline);
+        #[cfg(not(feature = "terminal-graphics"))]
+        false
+    }
+
+    /// Whether graphical mode draws desktop chrome.
     pub fn desktop_chrome(&self) -> bool {
         #[cfg(feature = "terminal-graphics")]
         return self.rack.chrome.is_some();
@@ -336,6 +345,23 @@ impl Deref for Theme {
 
 impl Resolve for Theme {
     fn resolve(file: &ThemeFile) -> Self {
+        if file.meta.id == "playtronics" {
+            return Self::resolve_file(&playtronics::tinted(file, playtronics::current()));
+        }
+        Self::resolve_file(file)
+    }
+
+    fn core(&self) -> &Core {
+        &self.core
+    }
+}
+
+impl Theme {
+    pub fn playtronics_changed(&self) -> bool {
+        self.core.id == "playtronics" && self.core.accent != playtronics::current()
+    }
+
+    fn resolve_file(file: &ThemeFile) -> Self {
         let core = Core::resolve(file);
         // A malformed `[fold]` table costs the table, not the theme.
         let stated: FoldColors = file.table("fold").unwrap_or_else(|e| {
@@ -397,10 +423,6 @@ impl Resolve for Theme {
             graphical_rows: false,
         }
     }
-
-    fn core(&self) -> &Core {
-        &self.core
-    }
 }
 
 /// Where the themes come from: the same directory as the rest of STAR/FOLD's
@@ -409,6 +431,10 @@ impl Resolve for Theme {
 pub const THEME_PATHS: starcore::paths::Paths = crate::paths::PATHS;
 
 pub const EXTRA_THEMES: &[starcore::theme::Builtin] = &[
+    starcore::theme::Builtin {
+        id: "playtronics",
+        toml: include_str!("../../themes/playtronics.toml"),
+    },
     starcore::theme::Builtin {
         id: "gruvbox-light",
         toml: include_str!("../../themes/gruvbox-light.toml"),

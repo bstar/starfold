@@ -1363,7 +1363,9 @@ impl App {
         hits: &mut Vec<(Rect, RackHit)>,
     ) {
         let area = regions.rect_of(ModuleId::Preview);
-        if area.height < 14
+        // Outline uses the ordinary full-width reader and its header controls.
+        if self.layout.outline
+            || area.height < 14
             || !self.layout.preview_open
             || self.audio_here()
             || self.editor.is_some()

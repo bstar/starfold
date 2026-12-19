@@ -607,7 +607,7 @@ impl App {
                         .rack
                         .desk()
                         .filter(|_| native)
-                        .map(|d| d.chrome.id())
+                        .and_then(|d| d.chrome.player_chrome())
                 }
                 #[cfg(not(feature = "terminal-graphics"))]
                 {
@@ -810,7 +810,11 @@ impl App {
             if self.audio_path.is_some() && frame.generation == self.audio_generation {
                 // A desktop theme draws the player's chrome itself. Pointer
                 // targets stay the helper's, so this happens once on receipt.
-                if let (Some(d), Some(surface)) = (self.theme.rack.desk(), frame.surface.as_mut()) {
+                #[cfg(feature = "terminal-graphics")]
+                if let (Some(d), Some(surface)) = (
+                    self.theme.rack.desk().filter(|d| !d.outline()),
+                    frame.surface.as_mut(),
+                ) {
                     let mut dressed = surface.clone().with_bundled_ui_text();
                     d.dress_player(&mut dressed);
                     *surface = dressed;
@@ -1330,32 +1334,34 @@ impl App {
         self.repaint = true;
     }
 
-    /// Everything a frame does before it draws.
-    /// Re-resolve a `system` theme when what the system says has changed.
-    /// A few small file reads a second, and nothing at all for an explicit
-    /// theme.
+    /// Refresh system colors and the active Playtronics workspace once a second.
     fn follow_system_theme(&mut self, now: Instant) {
         let following = ["system", "auto"]
             .iter()
             .any(|n| self.theme_name.eq_ignore_ascii_case(n));
-        if !following {
-            self.system_seen = None;
-            return;
-        }
         if now.duration_since(self.system_checked) < Duration::from_secs(1) {
             return;
         }
         self.system_checked = now;
+        let accent_changed = self.theme.playtronics_changed();
+        if !following {
+            self.system_seen = None;
+            if accent_changed {
+                self.theme = theme::registry().resolve_named(&self.theme_name).0;
+                self.repaint = true;
+            }
+            return;
+        }
         let seen = format!(
             "{:?} {}",
             starcore::theme::system::detect(),
             starcore::theme::system::prefers_dark()
         );
-        if self.system_seen.as_ref() == Some(&seen) {
+        if !accent_changed && self.system_seen.as_ref() == Some(&seen) {
             return;
         }
         // The first look only records: the theme was resolved at startup.
-        if self.system_seen.replace(seen).is_some() {
+        if self.system_seen.replace(seen).is_some() || accent_changed {
             self.theme = theme::registry().resolve_named(&self.theme_name).0;
             self.repaint = true;
         }
@@ -2274,6 +2280,11 @@ impl App {
             }
         }
 
+        if self.layout.preview_expanded && k.code == KeyCode::Esc {
+            self.layout.preview_expanded = false;
+            self.repaint = true;
+            return;
+        }
         if self.g_pending {
             self.g_pending = false;
             if let Some(action) = keymap::g_prefix(k) {
@@ -2350,6 +2361,13 @@ impl App {
         if let Some(action) = keymap::module(module, k)
             .or_else(|| keymap::resolve_configured(k, &self.cfg.ui.shortcuts))
         {
+            if action == Action::TogglePreview
+                && k.code == KeyCode::Char('i')
+                && self.can_expand_preview()
+            {
+                self.word_click(panels::Word::ExpandPreview(self.layout.preview_expanded));
+                return;
+            }
             self.act(action);
         }
     }
@@ -3684,7 +3702,25 @@ impl App {
         }
     }
 
+    fn can_expand_preview(&self) -> bool {
+        #[cfg(feature = "terminal-graphics")]
+        if matches!(self.view.preview.as_deref(), Some(Preview::Video { .. })) {
+            return false;
+        }
+        self.layout.outline && self.layout.preview_open && !self.audio_here() && self.editor.is_none()
+    }
+
     fn panel_words(&self, module: ModuleId) -> Vec<panels::Word> {
+        let mut words = self.content_words(module);
+        if module == ModuleId::Preview && self.can_expand_preview() {
+            if let Some(i) = words.iter().position(|w| *w == panels::Word::Close) {
+                words.insert(i, panels::Word::ExpandPreview(self.layout.preview_expanded));
+            }
+        }
+        words
+    }
+
+    fn content_words(&self, module: ModuleId) -> Vec<panels::Word> {
         if module == ModuleId::Preview
             && matches!(self.view.preview.as_deref(), Some(Preview::Document(d)) if d.kind == "Comic book")
         {
@@ -3781,6 +3817,10 @@ impl App {
             panels::Word::Cancel => self.act(Action::CancelRun),
             panels::Word::Copy => self.act(Action::CopyOperations),
             panels::Word::Clear => self.act(Action::ClearQueue),
+            panels::Word::ExpandPreview(_) => {
+                self.layout.preview_expanded = !self.layout.preview_expanded;
+                self.repaint = true;
+            }
             panels::Word::Close => self.act(Action::TogglePreview),
             panels::Word::PictureScale(_) => self.cycle_picture_scale(),
             panels::Word::ZoomOut => self.zoom_preview_image(-1),
@@ -4060,6 +4100,7 @@ impl App {
                 .as_ref()
                 .is_some_and(|state| state.uses_pixel_layout());
             self.layout.desk = self.layout.native_rack && self.theme.rack.desk().is_some();
+            self.layout.outline = self.layout.desk && self.theme.outline();
             if pixels && area.width >= layout::MIN_COLS + 4 && area.height >= layout::MIN_ROWS + 2 {
                 padding = (1, 0);
             }

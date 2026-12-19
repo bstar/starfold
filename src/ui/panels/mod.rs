@@ -111,6 +111,7 @@ pub enum Word {
     ComicFitWidth,
     PictureScale(crate::config::Scale),
     ZoomOut,
+    ExpandPreview(bool),
     ZoomReset(u16),
     ZoomIn,
     AudioOutput(bool),
@@ -140,6 +141,7 @@ impl Word {
             Word::Back
             | Word::PictureScale(_)
             | Word::ZoomOut
+            | Word::ExpandPreview(_)
             | Word::ZoomReset(_)
             | Word::ZoomIn => None,
             Word::Actions => Some(('c', 1)),
@@ -196,6 +198,8 @@ impl header::Word for Word {
             Word::Close => "close".into(),
             Word::PictureScale(scale) => format!("scale: {scale}").into(),
             Word::ZoomOut => " − ".into(),
+            Word::ExpandPreview(true) => "Restore".into(),
+            Word::ExpandPreview(false) => "Expand".into(),
             Word::ZoomReset(percent) => format!(" {percent}% ").into(),
             Word::ZoomIn => " + ".into(),
         }
