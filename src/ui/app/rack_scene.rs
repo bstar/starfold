@@ -695,14 +695,15 @@ impl App {
                             false,
                         );
                     } else {
-                        let tile = R::new(
-                            r.x + 4,
-                            r.y + 4,
-                            22.min(r.width),
-                            r.height.saturating_sub(8),
-                        );
+                        let outline = self.layout.outline;
+                        let tile = if outline {
+                            let h = r.height.saturating_sub(8).min(24);
+                            R::new(r.x + 12, r.y + (r.height - h) / 2, 28.min(r.width.saturating_sub(12)), h)
+                        } else {
+                            R::new(r.x + 4, r.y + 4, 22.min(r.width), r.height.saturating_sub(8))
+                        };
                         if selected {
-                            c.surface.fill(tile, &rack::hex(p.accent), 0);
+                            c.surface.fill(tile, &rack::hex(p.accent), if outline { 4 } else { 0 });
                         }
                         c.surface.text_centered(
                             tile,
@@ -711,12 +712,13 @@ impl App {
                             11,
                             selected,
                         );
+                        let lead = if outline { 50 } else { 32 };
                         rack::mono(
                             &mut c.surface,
-                            R::new(r.x + 32, r.y, r.width.saturating_sub(40), r.height),
+                            R::new(r.x + lead, r.y, r.width.saturating_sub(lead + 8), r.height),
                             &item.label,
                             if selected { p.foreground } else { p.muted },
-                            11,
+                            if outline { 12 } else { 11 },
                             selected,
                         );
                         c.surface.fill(
@@ -775,6 +777,11 @@ impl App {
                             11,
                             false,
                         );
+                    } else if self.layout.outline {
+                        let face = R::new(r.x + 3, r.y + 6, r.width.saturating_sub(6), r.height.saturating_sub(12));
+                        if let Some(d) = p.desk() {
+                            d.button(&mut c.surface, face, label, false);
+                        }
                     } else {
                         p.control(&mut c.surface, r, label, "workspace-control", false);
                     }

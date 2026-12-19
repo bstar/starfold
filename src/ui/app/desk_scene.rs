@@ -19,7 +19,7 @@ const SORT_MARK: u16 = 8;
 const SPACE: u16 = 6;
 /// A push button's height wherever the rows leave room for it.
 const BUTTON: u16 = 22;
-const OUTLINE_BUTTON: u16 = 28;
+const OUTLINE_BUTTON: u16 = 32;
 /// A strip word button's pixel hit: this, then the word's index.
 pub(crate) const WORD_HIT: &str = "word:";
 
@@ -139,9 +139,9 @@ type Placement = starcore::terminal_graphics::placement::Placement;
 /// controller column so the selected segment never steals its neighbor's hit.
 fn view_switch(c: &mut Canvas<'_>, d: &Desk, menu: u16, commander: bool, start: u16) {
     let end = c.sides().1.saturating_sub(desk::width("Help", FONT, false) + 24);
-    let h = menu.saturating_sub(10).min(26);
+    let h = menu.saturating_sub(12).min(30);
     let labels = ["Single", "Commander"];
-    let widths = labels.map(|label| desk::width(label, FONT, false) + 44);
+    let widths = labels.map(|label| desk::width(label, FONT, false) + 50);
     let compact = end.saturating_sub(start) < widths.iter().sum();
     let widths = if compact { [36, 36] } else { widths };
     let total = widths[0] + widths[1];
@@ -160,7 +160,7 @@ fn view_switch(c: &mut Canvas<'_>, d: &Desk, menu: u16, commander: bool, start: 
             c.surface.fill(r, &rack::hex(d.select), 4);
         }
         let color = if active { d.lilac() } else { d.dim };
-        let icon = if compact { left + (widths[i] - 14) / 2 } else { left + 12 };
+        let icon = if compact { left + (widths[i] - 14) / 2 } else { left + 15 };
         let top = y + (h - 10) / 2;
         c.surface.fill(R::new(icon, top, 14, 10), &rack::hex(color), 2);
         c.surface.fill(R::new(icon + 1, top + 1, 12, 8), &rack::hex(if active { d.select } else { d.field }), 1);
@@ -168,7 +168,7 @@ fn view_switch(c: &mut Canvas<'_>, d: &Desk, menu: u16, commander: bool, start: 
             c.surface.fill(R::new(icon + 6, top, 2, 10), &rack::hex(color), 0);
         }
         if !compact {
-            desk::label(&mut c.surface, R::new(icon + 21, y, widths[i] - 34, h), label, color, FONT, false);
+            desk::label(&mut c.surface, R::new(icon + 21, y, widths[i] - 37, h), label, color, FONT, false);
         }
         let (a, b) = if i == 0 { (cells.x, split) } else { (split, cells.right()) };
         c.hits.push((Rect::new(a, cells.y, b - a, cells.height), RackHit::View(i == 1)));
@@ -189,7 +189,7 @@ fn menu_bar(
     let width = c.surface.width;
     let text = menu.saturating_sub(2);
     if left {
-        let mut x = PAD;
+        let mut x = if d.outline() { 16 } else { PAD };
         for (label, hit) in [
             ("Places", RackHit::Word(panels::Word::Places)),
             ("Filter", RackHit::Word(panels::Word::Filter)),
@@ -209,7 +209,7 @@ fn menu_bar(
                 rows,
             );
             c.hits.push((cells, hit));
-            x += drawn + 20;
+            x += drawn + if d.outline() { 28 } else { 20 };
         }
     }
     if right {
@@ -685,7 +685,7 @@ impl App {
             let mut c = Canvas::new(rect, cell, &palette, &scene.placements);
             let height = c.surface.height;
             let menu = if d.outline() {
-                pixel_bounds(Rect::new(rect.x, rect.y, rect.width, 3), cell, &scene.placements).height.clamp(8, 38)
+                pixel_bounds(Rect::new(rect.x, rect.y, rect.width, 3), cell, &scene.placements).height.clamp(8, 44)
             } else {
                 menu_height(&scene.placements, rect, cell)
             };
@@ -700,7 +700,7 @@ impl App {
             );
             if d.outline() && pane + 1 == panes {
                 let start = if pane == 0 {
-                    ["Places", "Filter", "Actions"].iter().map(|s| desk::width(s, FONT, false) + 20).sum::<u16>() + PAD
+                    ["Places", "Filter", "Actions"].iter().map(|s| desk::width(s, FONT, false) + 28).sum::<u16>() + 16
                 } else { PAD };
                 view_switch(&mut c, &d, menu, self.commander, start);
             }
@@ -749,7 +749,13 @@ impl App {
                 let top = if under_menu { menu } else { band_y };
                 let (last_y, last_height) = c.band(list.y - 2);
                 let space = (last_y + last_height).saturating_sub(top);
-                let strip = R::new(left, top + 2, right - left, STRIP.min(space / 2));
+                let strip_height = if d.outline() {
+                    // When short on space, trim the title before the control faces.
+                    space.saturating_sub(button + 14).clamp(20, 30)
+                } else {
+                    STRIP
+                };
+                let strip = R::new(left, top + 2, right - left, strip_height.min(space / 2));
                 let name = path
                     .file_name()
                     .map(|name| name.to_string_lossy().into_owned())
@@ -787,7 +793,7 @@ impl App {
             };
             let wide = |text: &str| {
                 let measured = desk::width(text, FONT, false) + 24;
-                if d.outline() { measured.max(if text == "Up" { 48 } else { 64 }) } else { measured }
+                if d.outline() { (measured + 6).max(if text == "Up" { 54 } else { 70 }) } else { measured }
             };
             let mut tools = vec![
                 ("Yank", RackHit::Pane(pane, Action::Yank), false),
@@ -801,7 +807,7 @@ impl App {
             ];
             let mut nav = vec![("Up", Action::Pop)];
             let mut up = wide("Up");
-            let gap = if d.outline() { 8 } else { SPACE };
+            let gap = if d.outline() { 10 } else { SPACE };
             let span = |tools: &[(&str, RackHit, bool)]| -> u16 {
                 tools.iter().map(|(text, _, _)| wide(text) + gap).sum()
             };
@@ -809,7 +815,7 @@ impl App {
             if d.outline() {
                 for (name, action) in [("Home", Action::GoHome), ("Reload", Action::Reload)] {
                     let next = up + wide(name);
-                    if next + gap + 196 + span(&tools) > available { break; }
+                    if next + gap + 140 + span(&tools) > available { break; }
                     nav.push((name, action));
                     up = next;
                 }

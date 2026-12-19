@@ -205,6 +205,8 @@ fn pixel_placements(
                 // Comfortable label/control height without an extra outer top margin.
                 if r.height >= 5 {
                     r.height.saturating_mul(ch)
+                } else if outline {
+                    40
                 } else {
                     28
                 }
@@ -251,12 +253,14 @@ fn pixel_placements(
             }
         }
     }
-    // The desktop gives every pane the same whole number of pixels per row.
-    // A pane sized on its own got a fractional row of its own, so dragging
-    // the preview's divider resized the toolbar, the title strips and every
-    // list row with it. What the rows leave over goes to the gaps, which
-    // only a window resize changes.
+    // Share one row pitch across panes so resizing Preview doesn't change
+    // the toolbar. Period desktops distribute whole-row rounding into gaps.
+    // Outline keeps fixed dividers and rounds at the pane boundaries.
     let mut gaps = vec![gap; sources.len().saturating_sub(1)];
+    let tab_divider = outline && flexible == 1;
+    if tab_divider {
+        gaps[0] = 1;
+    }
     let mut toolbar_room = 0;
     let mut gridded = false;
     if desk {
@@ -276,16 +280,29 @@ fn pixel_placements(
             .filter(|i| !grid.contains(i))
             .map(|i| u32::from(heights[i]))
             .sum::<u32>()
-            + u32::from(gap) * gaps.len() as u32
+            + gaps.iter().copied().map(u32::from).sum::<u32>()
             + u32::from(pad) * grid.len() as u32;
         // Reserve a stable toolbar height before distributing whole list rows.
-        let extra = if outline && grid.contains(&flexible) && area.height >= 360 { 26 } else { 0 };
+        let extra = if outline && grid.contains(&flexible) && area.height >= 360 { 42 } else { 0 };
         let room = u32::from(area.height).saturating_sub(fixed + extra);
         if rows > 0 && room / rows >= 12 {
             let unit = room / rows;
             let mut slack = (room - unit * rows) as u16;
+            // Outline keeps its gutters fixed. Round cumulative row edges
+            // so leftover pixels stay in the lists, even in very tall windows.
+            let mut row = 0;
             for i in &grid {
-                heights[*i] = pad + (sources[*i].height - 3) * unit as u16;
+                let count = u32::from(sources[*i].height - 3);
+                let pixels = if outline {
+                    (row + count) * room / rows - row * room / rows
+                } else {
+                    count * unit
+                };
+                heights[*i] = pad + pixels as u16;
+                row += count;
+            }
+            if outline {
+                slack = 0;
             }
             if grid.contains(&flexible) {
                 toolbar_room = (slack / 3).min(12);
@@ -314,6 +331,10 @@ fn pixel_placements(
     } else {
         placement::column(area, gap, &heights, flexible)
     };
+    if tab_divider && !gridded {
+        // Compact fallback also joins the two rows without moving the list.
+        targets[0].height = targets[1].y.saturating_sub(targets[0].y + 1);
+    }
     let mut result = Vec::new();
     if let Some(sidebar) = regions.tabs.filter(|_| regions.workspace_sidebar) {
         let bottom = targets
@@ -7096,6 +7117,17 @@ mod tests {
             };
             for desired in [false, true, true, false] {
                 let scene = Controller::scene(&mut app, viewport);
+                let regions = app.layout.last.as_ref().unwrap();
+                let tabs = regions.tabs.unwrap();
+                let stack = regions.rect_of(ModuleId::Stack);
+                for height in [500, 799, 1000, 1368, 1601] {
+                    let v = Viewport { height, rows: (height / 20) as u16, ..viewport };
+                    let placements = pixel_placements(regions, app.commander, v, true, true);
+                    let tab = placements.iter().find(|p| p.source == tabs.into()).unwrap().target;
+                    let files = placements.iter().find(|p| p.source.y == stack.y).unwrap().target;
+                    assert_eq!(tab.y + tab.height + 1, files.y);
+                    assert_eq!(tab.height, 40);
+                }
                 let hits = &app.graphical.as_ref().unwrap().rack_hits;
                 let buttons: Vec<_> = hits.iter().filter_map(|(rect, hit)| match hit {
                     RackHit::View(mode) => Some((*rect, *mode)),
