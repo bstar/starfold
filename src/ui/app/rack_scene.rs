@@ -10,6 +10,7 @@ pub(super) use desk_scene::{scroller as desk_scroller, tree as desk_tree, WORD_H
 #[derive(Clone, Copy)]
 pub(super) enum RackHit {
     Action(Action),
+    View(bool),
     Word(panels::Word),
     Pane(usize, Action),
     Operation(usize),
@@ -571,6 +572,11 @@ impl App {
     pub(super) fn rack_click(&mut self, hit: RackHit) {
         match hit {
             RackHit::Action(action) => self.act(action),
+            RackHit::View(commander) => {
+                if self.commander != commander {
+                    self.act(Action::ToggleView);
+                }
+            }
             RackHit::Word(word) => {
                 if matches!(
                     word,

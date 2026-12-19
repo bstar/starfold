@@ -227,7 +227,7 @@ impl Desk {
             return;
         }
         let face = self.button_face(s, r, pressed);
-        let nudge = u16::from(pressed);
+        let nudge = u16::from(pressed && !self.outline());
         label_centered(
             s,
             R::new(
@@ -237,7 +237,7 @@ impl Desk {
                 face.height.saturating_sub(nudge),
             ),
             text,
-            self.ink,
+            if self.outline() && pressed { self.title } else { self.ink },
             FONT,
             false,
         );
@@ -248,9 +248,9 @@ impl Desk {
     pub fn button_face(&self, s: &mut Surface, r: R, pressed: bool) -> R {
         if self.outline() {
             let line = if pressed { self.title } else { self.shadow };
-            s.fill(r, &hex(line), 3);
+            s.fill(r, &hex(line), 5);
             let body = inset(r, 1);
-            s.fill(body, &hex(if pressed { self.select } else { self.face }), 2);
+            s.fill(body, &hex(if pressed { self.select } else { self.face }), 4);
             return body;
         }
         if self.next() {

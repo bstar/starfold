@@ -19,6 +19,7 @@ const SORT_MARK: u16 = 8;
 const SPACE: u16 = 6;
 /// A push button's height wherever the rows leave room for it.
 const BUTTON: u16 = 22;
+const OUTLINE_BUTTON: u16 = 28;
 /// A strip word button's pixel hit: this, then the word's index.
 pub(crate) const WORD_HIT: &str = "word:";
 
@@ -87,6 +88,32 @@ impl Canvas<'_> {
         self.hits.push((cells, hit));
     }
 
+    /// Related actions share one border and short separators. Each boundary
+    /// belongs to exactly one action, including at fractional cell widths.
+    fn action_group(&mut self, d: &Desk, area: R, actions: &[(&str, RackHit, u16)], rows: (u16, u16)) {
+        if actions.is_empty() || area.height < 8 || area.width < 6 {
+            return;
+        }
+        d.button_face(&mut self.surface, area, false);
+        let mut x = area.x;
+        let cells = self.cells(area, rows.0, rows.1);
+        let mut left = cells.x;
+        for (i, &(label, hit, width)) in actions.iter().enumerate() {
+            if i != 0 && area.height > 12 {
+                self.surface.fill(
+                    R::new(x, area.y + 6, 1, area.height.saturating_sub(12)),
+                    &rack::hex(d.shadow), 0,
+                );
+            }
+            let face = R::new(x, area.y, width, area.height);
+            desk::label_centered(&mut self.surface, face, label, d.ink, FONT, false);
+            x += width;
+            let right = self.cells(face, rows.0, rows.1).right();
+            self.hits.push((Rect::new(left, cells.y, right - left, cells.height), hit));
+            left = right;
+        }
+    }
+
     /// The title strip of a pane that has a header row.
     pub(super) fn strip_rect(&self) -> R {
         let (left, right) = self.sides();
@@ -107,6 +134,46 @@ fn menu_height(placements: &[Placement], pane: Rect, cell: (u16, u16)) -> u16 {
 }
 
 type Placement = starcore::terminal_graphics::placement::Placement;
+
+/// The two segments share a single track. Snap their common edge to one
+/// controller column so the selected segment never steals its neighbor's hit.
+fn view_switch(c: &mut Canvas<'_>, d: &Desk, menu: u16, commander: bool, start: u16) {
+    let end = c.sides().1.saturating_sub(desk::width("Help", FONT, false) + 24);
+    let h = menu.saturating_sub(10).min(26);
+    let labels = ["Single", "Commander"];
+    let widths = labels.map(|label| desk::width(label, FONT, false) + 44);
+    let compact = end.saturating_sub(start) < widths.iter().sum();
+    let widths = if compact { [36, 36] } else { widths };
+    let total = widths[0] + widths[1];
+    if h < 14 || end.saturating_sub(start) < total { return; }
+    let y = (menu - 2 - h) / 2;
+    let x = end - total;
+    let track = R::new(x, y, total, h);
+    c.surface.fill(track, &rack::hex(d.field), 6);
+    let cells = c.cells(track, c.rect.y, 2);
+    let split = c.cells(R::new(x, y, widths[0], h), c.rect.y, 2).right();
+    for (i, label) in labels.into_iter().enumerate() {
+        let active = commander == (i == 1);
+        let left = if i == 0 { x } else { x + widths[0] };
+        let r = R::new(left + 2, y + 2, widths[i] - 4, h - 4);
+        if active {
+            c.surface.fill(r, &rack::hex(d.select), 4);
+        }
+        let color = if active { d.title } else { d.dim };
+        let icon = if compact { left + (widths[i] - 14) / 2 } else { left + 12 };
+        let top = y + (h - 10) / 2;
+        c.surface.fill(R::new(icon, top, 14, 10), &rack::hex(color), 2);
+        c.surface.fill(R::new(icon + 1, top + 1, 12, 8), &rack::hex(if active { d.select } else { d.field }), 1);
+        if i == 1 {
+            c.surface.fill(R::new(icon + 6, top, 2, 10), &rack::hex(color), 0);
+        }
+        if !compact {
+            desk::label(&mut c.surface, R::new(icon + 21, y, widths[i] - 34, h), label, color, FONT, false);
+        }
+        let (a, b) = if i == 0 { (cells.x, split) } else { (split, cells.right()) };
+        c.hits.push((Rect::new(a, cells.y, b - a, cells.height), RackHit::View(i == 1)));
+    }
+}
 
 /// One piece of the menu bar. The bar runs across the sidebar and every file
 /// pane; `left` and `right` say which of its words this piece carries.
@@ -617,7 +684,11 @@ impl App {
             };
             let mut c = Canvas::new(rect, cell, &palette, &scene.placements);
             let height = c.surface.height;
-            let menu = menu_height(&scene.placements, rect, cell);
+            let menu = if d.outline() {
+                pixel_bounds(Rect::new(rect.x, rect.y, rect.width, 3), cell, &scene.placements).height.clamp(8, 38)
+            } else {
+                menu_height(&scene.placements, rect, cell)
+            };
             menu_bar(
                 &mut c,
                 &d,
@@ -627,6 +698,12 @@ impl App {
                 pane == 0 && !regions.workspace_sidebar,
                 pane + 1 == panes,
             );
+            if d.outline() && pane + 1 == panes {
+                let start = if pane == 0 {
+                    ["Places", "Filter", "Actions"].iter().map(|s| desk::width(s, FONT, false) + 20).sum::<u16>() + PAD
+                } else { PAD };
+                view_switch(&mut c, &d, menu, self.commander, start);
+            }
             let view = if self.commander {
                 self.pane_view(pane)
             } else {
@@ -667,6 +744,7 @@ impl App {
             // The pane's title strip, over its toolbar: blue while the pane
             // has the focus, as the preview's is.
             let titled = list.y >= split.rule.y + 3;
+            let button = if d.outline() { OUTLINE_BUTTON } else { BUTTON };
             let (tool_y, tall, tool_rows) = if titled {
                 let top = if under_menu { menu } else { band_y };
                 let (last_y, last_height) = c.band(list.y - 2);
@@ -686,7 +764,7 @@ impl App {
                 );
                 let below = strip.y + strip.height;
                 let rest = (last_y + last_height).saturating_sub(below);
-                let tall = BUTTON.min(rest.saturating_sub(4));
+                let tall = button.min(rest.saturating_sub(if d.outline() { 12 } else { 4 }));
                 let rows = if under_menu {
                     (split.rule.y, 2)
                 } else {
@@ -697,17 +775,20 @@ impl App {
                 let space = band_y + band_height - menu;
                 // The buttons keep their height; a tight row gives up its
                 // margins first.
-                let tall = BUTTON.min(space.saturating_sub(4));
+                let tall = button.min(space.saturating_sub(4));
                 (menu + (space - tall) / 2, tall, (split.rule.y - 1, 2))
             } else {
-                let tall = BUTTON.min(band_height.saturating_sub(1));
+                let tall = button.min(band_height.saturating_sub(1));
                 (
                     band_y + (band_height.saturating_sub(1) - tall) / 2,
                     tall,
                     (split.rule.y, 1),
                 )
             };
-            let wide = |text: &str| desk::width(text, FONT, false) + 24;
+            let wide = |text: &str| {
+                let measured = desk::width(text, FONT, false) + 24;
+                if d.outline() { measured.max(if text == "Up" { 48 } else { 64 }) } else { measured }
+            };
             let mut tools = vec![
                 ("Yank", RackHit::Pane(pane, Action::Yank), false),
                 ("Paste", RackHit::Pane(pane, Action::Paste), false),
@@ -718,40 +799,63 @@ impl App {
                     self.view.show_hidden,
                 ),
             ];
-            let up = wide("Up");
+            let mut nav = vec![("Up", Action::Pop)];
+            let mut up = wide("Up");
+            let gap = if d.outline() { 8 } else { SPACE };
             let span = |tools: &[(&str, RackHit, bool)]| -> u16 {
-                tools.iter().map(|(text, _, _)| wide(text) + SPACE).sum()
+                tools.iter().map(|(text, _, _)| wide(text) + gap).sum()
             };
-            while !tools.is_empty() && left + up + SPACE + 140 + span(&tools) > right {
+            let available = right.saturating_sub(left);
+            if d.outline() {
+                for (name, action) in [("Home", Action::GoHome), ("Reload", Action::Reload)] {
+                    let next = up + wide(name);
+                    if next + gap + 196 + span(&tools) > available { break; }
+                    nav.push((name, action));
+                    up = next;
+                }
+            }
+            while !tools.is_empty() && up + gap + 140 + span(&tools) > available {
                 tools.pop();
             }
-            c.push_button(
-                &d,
-                R::new(left, tool_y, up, tall),
-                "Up",
-                RackHit::Pane(pane, Action::Pop),
-                false,
-                tool_rows,
-            );
-            let field = R::new(
-                left + up + SPACE,
-                tool_y,
-                right.saturating_sub(left + up + SPACE + span(&tools)),
-                tall,
-            );
-            let mut x = field.x + field.width + SPACE;
-            for (text, hit, pressed) in tools {
-                c.push_button(
-                    &d,
-                    R::new(x, tool_y, wide(text), tall),
-                    text,
-                    hit,
-                    pressed,
-                    tool_rows,
-                );
-                x += wide(text) + SPACE;
-            }
-            d.sink(&mut c.surface, field, d.field);
+            let mut x = left;
+            let field = if d.outline() {
+                let nav: Vec<_> = nav.into_iter().map(|(name, action)| {
+                    (name, RackHit::Pane(pane, action), wide(name).min(available))
+                }).collect();
+                let nav_width = nav.iter().map(|item| item.2).sum::<u16>();
+                c.action_group(&d, R::new(x, tool_y, nav_width, tall), &nav, tool_rows);
+                x += nav_width + gap;
+
+                // Hidden is a persistent choice, separate from file operations.
+                let hidden = (tools.len() == 4).then(|| tools.pop().unwrap());
+                let end = if let Some((name, hit, active)) = hidden {
+                    let at = right - wide(name);
+                    c.push_button(&d, R::new(at, tool_y, wide(name), tall), name, hit, active, tool_rows);
+                    at - gap
+                } else { right };
+                let actions: Vec<_> = tools.into_iter().map(|(name, hit, _)| {
+                    (name, hit, wide(name))
+                }).collect();
+                let w = actions.iter().map(|item| item.2).sum::<u16>();
+                c.action_group(&d, R::new(end - w, tool_y, w, tall), &actions, tool_rows);
+                let field = R::new(x, tool_y, end.saturating_sub(w + gap + x), tall);
+                if field.width >= 4 && field.height >= 4 {
+                    c.surface.fill(field, &rack::hex(d.shadow), 5);
+                    c.surface.fill(R::new(x + 1, tool_y + 1, field.width - 2, tall - 2), &rack::hex(d.field), 4);
+                }
+                field
+            } else {
+                c.push_button(&d, R::new(x, tool_y, up, tall), "Up", RackHit::Pane(pane, Action::Pop), false, tool_rows);
+                x += up + gap;
+                let field = R::new(x, tool_y, right.saturating_sub(x + span(&tools)), tall);
+                x = field.x + field.width + gap;
+                for (text, hit, pressed) in tools {
+                    c.push_button(&d, R::new(x, tool_y, wide(text), tall), text, hit, pressed, tool_rows);
+                    x += wide(text) + gap;
+                }
+                d.sink(&mut c.surface, field, d.field);
+                field
+            };
             // The well's light lower edge runs into its white fill, so the
             // white reads a pixel deeper than the frame: the text box starts a
             // pixel lower to sit in the middle of what is seen.

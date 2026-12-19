@@ -146,6 +146,7 @@ fn pixel_placements(
     commander: bool,
     v: Viewport,
     desk: bool,
+    outline: bool,
 ) -> Vec<starcore::terminal_graphics::placement::Placement> {
     use starcore::native_surface::{Metrics, PixelRect as R};
     use starcore::terminal_graphics::placement::{self, Placement};
@@ -277,7 +278,9 @@ fn pixel_placements(
             .sum::<u32>()
             + u32::from(gap) * gaps.len() as u32
             + u32::from(pad) * grid.len() as u32;
-        let room = u32::from(area.height).saturating_sub(fixed);
+        // Reserve a stable toolbar height before distributing whole list rows.
+        let extra = if outline && grid.contains(&flexible) && area.height >= 360 { 26 } else { 0 };
+        let room = u32::from(area.height).saturating_sub(fixed + extra);
         if rows > 0 && room / rows >= 12 {
             let unit = room / rows;
             let mut slack = (room - unit * rows) as u16;
@@ -286,8 +289,9 @@ fn pixel_placements(
             }
             if grid.contains(&flexible) {
                 toolbar_room = (slack / 3).min(12);
-                heights[flexible] += toolbar_room;
                 slack -= toolbar_room;
+                toolbar_room += extra as u16;
+                heights[flexible] += toolbar_room;
             }
             let count = gaps.len() as u16;
             for (i, g) in gaps.iter_mut().enumerate() {
@@ -563,7 +567,7 @@ impl App {
         }
         let regions = self.layout.last.as_ref()?;
         let viewport = state.viewport?;
-        let placements = pixel_placements(regions, self.commander, viewport, self.theme.desktop_chrome());
+        let placements = pixel_placements(regions, self.commander, viewport, self.theme.desktop_chrome(), self.layout.outline);
         let p = placements
             .iter()
             .find(|p| p.source == regions.rect_of(ModuleId::Preview).into())?;
@@ -961,7 +965,7 @@ impl App {
         if content.width == 0 || content.height == 0 {
             return;
         }
-        let placements = pixel_placements(regions, self.commander, viewport, self.theme.desktop_chrome());
+        let placements = pixel_placements(regions, self.commander, viewport, self.theme.desktop_chrome(), self.layout.outline);
         let Some(p) = placements.iter().find(|p| p.source == outer.into()) else {
             return;
         };
@@ -1561,7 +1565,7 @@ impl App {
         };
         if pixels {
             scene.background = hex(starcore::theme::Resolve::core(&self.theme).bg);
-            scene.placements = pixel_placements(&regions, self.commander, viewport, self.theme.desktop_chrome());
+            scene.placements = pixel_placements(&regions, self.commander, viewport, self.theme.desktop_chrome(), self.layout.outline);
         }
         let _rack = panels::stack::rack_scope(
             pixels && layout::rack_browser(&regions),
@@ -2216,6 +2220,7 @@ impl App {
             std::mem::discriminant(hit).hash(&mut targets);
             match hit {
                 RackHit::Action(action) => action.hash(&mut targets),
+                RackHit::View(commander) => commander.hash(&mut targets),
                 RackHit::Word(word) => std::mem::discriminant(word).hash(&mut targets),
                 RackHit::Pane(pane, action) => (pane, action).hash(&mut targets),
                 RackHit::Operation(index) => index.hash(&mut targets),
@@ -7070,6 +7075,45 @@ mod tests {
                 regions.rect_of(ModuleId::Operations).y
             );
             assert!(!app.theme.graphical_rows);
+        }
+    }
+
+    #[test]
+    fn outline_view_switch_selects_each_mode_without_toggling_the_current_one() {
+        use super::rack_scene::RackHit;
+        let mut cfg = Config::default();
+        cfg.ui.theme = "playtronics".into();
+        let (core, fake) = crate::ui::fake::handle(cfg.core());
+        let mut app = App::new(core, cfg, fake.home().join("config.toml"), None, Graphics::disabled());
+        app.enable_graphical();
+        app.graphical.as_mut().unwrap().pixel_layout = true;
+        app.graphical.as_mut().unwrap().skin_mode = true;
+        fake.pump();
+        app.tick();
+        for (width, columns) in [(1400u16, 140), (780, 78), (520, 65)] {
+            let viewport = Viewport {
+                columns, rows: 40, width: width.into(), height: 800, generation: width.into(),
+            };
+            for desired in [false, true, true, false] {
+                let scene = Controller::scene(&mut app, viewport);
+                let hits = &app.graphical.as_ref().unwrap().rack_hits;
+                let buttons: Vec<_> = hits.iter().filter_map(|(rect, hit)| match hit {
+                    RackHit::View(mode) => Some((*rect, *mode)),
+                    _ => None,
+                }).collect();
+                assert_eq!(buttons.len(), 2, "width {width}");
+                assert_eq!(buttons[0].0.right(), buttons[1].0.x);
+                for component in &scene.components {
+                    if let Component::Surface { surface, .. } = component {
+                        surface.validate().unwrap();
+                    }
+                }
+                let (r, _) = buttons.iter().find(|(_, mode)| *mode == desired).unwrap();
+                app.graphical_pointer("down", 0, r.x + r.width / 2, r.y, 0);
+                fake.pump();
+                app.tick();
+                assert_eq!(app.commander, desired, "width {width}");
+            }
         }
     }
 
