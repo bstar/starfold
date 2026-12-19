@@ -54,10 +54,18 @@ Set `theme = "playtronics"` under `[ui]` and keep `graphical_palette = "theme"`.
 FOLD reads the active Playtronics workspace's accent once a second. A workspace
 without an override uses the palette in STAR/WM's Playtronics config. The
 `auto` palette follows Omarchy's accent. Graphite orange is the fallback.
+The accent also tints the peach folder outlines, lilac view selector and mint
+file marks. The Graphite backgrounds stay the same across palettes.
 
 In graphical mode, workspaces sit above the file panes so Preview can span the
-window. Switching themes restores the saved workspace layout. Click **Name**,
-**Size**, **Modified** or **Type** to sort that pane. Click again to reverse
+window. Switching themes restores the saved workspace layout.
+
+Choose **Single** or **Commander** beside Help, or press `v` to switch views.
+The selector shows one or two pane icons when space is tight. Each pane has
+its own navigation and file actions. Home and Reload appear when there is
+enough room for the path.
+
+Click **Name**, **Size**, **Modified** or **Type** to sort that pane. Click again to reverse
 the order. Narrow panes omit columns that do not fit.
 
 Drag the divider to resize Preview. For images, folders and text, **Expand**
