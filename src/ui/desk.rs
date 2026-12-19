@@ -61,7 +61,16 @@ pub struct Desk {
     pub trough: Rgb,
 }
 
+// Match STAR/WM's secondary accents, including custom workspace colors.
+fn pastel(base: [u8; 3], accent: Rgb) -> Rgb {
+    let tint = |b: u8, a: u8| ((4 * u16::from(b) + u16::from(a)) / 5) as u8;
+    Rgb::new(tint(base[0], accent.r), tint(base[1], accent.g), tint(base[2], accent.b))
+}
+
 impl Desk {
+    pub fn mint(&self) -> Rgb { pastel([0xa3, 0xeb, 0xcf], self.title) }
+    pub fn lilac(&self) -> Rgb { pastel([0xd0, 0xbc, 0xff], self.title) }
+
     pub fn new(chrome: Chrome, p: &Colors) -> Self {
         let contrast =
             |c: Rgb| c.best_contrast_against(&[starcore::theme::WHITE, starcore::theme::BLACK]);
@@ -85,7 +94,7 @@ impl Desk {
                     select_ink: p.accent,
                     title: p.accent,
                     title_ink: p.accent,
-                    folder: p.muted,
+                    folder: pastel([0xff, 0xc3, 0x99], p.accent),
                     trough: p.inset,
                 }
             }
@@ -368,8 +377,8 @@ impl Desk {
         }
         let line = hex(Rgb::new(0, 0, 0));
         if self.outline() {
-            self.frame(s, R::new(x + 1, y + 4, 14, 10), self.dim, self.dim);
-            s.fill(R::new(x + 1, y + 2, 6, 2), &hex(self.dim), 0);
+            self.frame(s, R::new(x + 1, y + 4, 14, 10), self.folder, self.folder);
+            s.fill(R::new(x + 1, y + 2, 6, 2), &hex(self.folder), 0);
             return;
         }
         let face = hex(self.folder);

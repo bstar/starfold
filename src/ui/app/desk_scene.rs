@@ -159,7 +159,7 @@ fn view_switch(c: &mut Canvas<'_>, d: &Desk, menu: u16, commander: bool, start: 
         if active {
             c.surface.fill(r, &rack::hex(d.select), 4);
         }
-        let color = if active { d.title } else { d.dim };
+        let color = if active { d.lilac() } else { d.dim };
         let icon = if compact { left + (widths[i] - 14) / 2 } else { left + 12 };
         let top = y + (h - 10) / 2;
         c.surface.fill(R::new(icon, top, 14, 10), &rack::hex(color), 2);
@@ -1112,7 +1112,7 @@ impl App {
                     (d.ink, d.dim)
                 };
                 if d.outline() && marked && h >= 6 {
-                    c.surface.fill(R::new(x0 + 4, y + (h - 5) / 2, 5, 5), &rack::hex(d.title), 1);
+                    c.surface.fill(R::new(x0 + 4, y + (h - 5) / 2, 5, 5), &rack::hex(d.mint()), 1);
                 }
                 if h >= 14 {
                     let icon_y = y + (h - 14) / 2;
@@ -1408,7 +1408,7 @@ impl App {
         };
         let mode_width = desk::width("RIGHT", FONT, true) + PAD * 2;
         let mut x = PAD;
-        field(&mut c, x, mode_width, mode, d.ink, true, None);
+        field(&mut c, x, mode_width, mode, if d.outline() { d.lilac() } else { d.ink }, true, None);
         x += mode_width + 3;
         // The right-hand fields give way, last first, before the message does.
         let mut tail: Vec<(String, Option<RackHit>)> = vec![(entries, None)];
@@ -1456,7 +1456,8 @@ impl App {
         x += message_width + 3;
         for (text, hit) in tail {
             let w = wide(&text);
-            field(&mut c, x, w, &text, d.ink, false, hit);
+            let ink = if d.outline() && hit.is_some() { d.mint() } else { d.ink };
+            field(&mut c, x, w, &text, ink, false, hit);
             x += w + 3;
         }
         let mut hits = vec![];
