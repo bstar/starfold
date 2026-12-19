@@ -1,0 +1,232 @@
+//! Balance shares a command row across the panes. Its actions always use
+//! the active selection, even when the pointer is over the other pane.
+use super::*;
+
+impl App {
+    pub(super) fn balance_toolbar(&self, c: &mut Canvas<'_>, d: &Desk, menu: u16, pane: usize) {
+        let (mut x, end) = c.sides();
+        if menu < 26 {
+            return;
+        }
+        let h = (menu - 12).min(32);
+        let y = (menu - h) / 2;
+        c.surface.fill(
+            R::new(0, menu - 1, c.surface.width, 1),
+            &rack::hex(d.shadow),
+            0,
+        );
+        let last = !self.commander || pane == 1;
+        if pane == 0 {
+            let actions = if self.commander {
+                [
+                    ("Copy", RackHit::Transfer(OpKind::Copy)),
+                    ("Move", RackHit::Transfer(OpKind::Move)),
+                ]
+            } else {
+                [
+                    ("Yank", RackHit::Action(Action::Yank)),
+                    ("Paste", RackHit::Action(Action::Paste)),
+                ]
+            };
+            for (label, hit) in [("Places", RackHit::Action(Action::Places))]
+                .into_iter()
+                .chain(actions)
+            {
+                let w = desk::width(label, FONT, false) + 36;
+                if x + w + if last { 182 } else { 0 } > end {
+                    break;
+                }
+                let face = R::new(x, y, w, h);
+                let color = if label == "Places" { d.ink } else { d.mint() };
+                let top = y + (h - 14) / 2;
+                if label == "Places" {
+                    d.folder(&mut c.surface, x + 4, top);
+                    c.surface
+                        .fill(R::new(x + w - 1, y + 3, 1, h - 6), &rack::hex(d.shadow), 0);
+                } else if label == "Copy" || label == "Yank" {
+                    for offset in [0, 4] {
+                        c.surface.fill(
+                            R::new(x + 5 + offset, top + offset, 9, 10),
+                            &rack::hex(color),
+                            2,
+                        );
+                        c.surface.fill(
+                            R::new(x + 6 + offset, top + offset + 1, 7, 8),
+                            &rack::hex(d.face),
+                            1,
+                        );
+                    }
+                } else {
+                    desk::label_centered(
+                        &mut c.surface,
+                        R::new(x, y, 24, h),
+                        "→",
+                        color,
+                        FONT,
+                        true,
+                    );
+                }
+                desk::label(
+                    &mut c.surface,
+                    R::new(x + 24, y, w - 24, h),
+                    label,
+                    color,
+                    FONT,
+                    false,
+                );
+                c.hits.push((c.cells(face, c.rect.y, 2), hit));
+                x += w + 8;
+            }
+        }
+        if !last {
+            return;
+        }
+        let w = desk::width("Balance", FONT, false) + 26;
+        let space = end.saturating_sub(x);
+        let switch =
+            desk::width("Single", FONT, false) + desk::width("Commander", FONT, false) + 100;
+        let switch = if space >= switch + w + 150 {
+            switch
+        } else {
+            72
+        };
+        let limit = end.saturating_sub(switch + 10);
+        let layout = if limit.saturating_sub(x) >= w + 102 {
+            w + 12
+        } else {
+            0
+        };
+        let field_w = limit.saturating_sub(x + layout).min(300);
+        if field_w >= 90 {
+            x = limit - layout - field_w;
+            let r = R::new(x, y, field_w, h);
+            let active = self.filter.is_some();
+            c.surface
+                .fill(r, &rack::hex(if active { d.title } else { d.shadow }), 6);
+            c.surface.fill(
+                R::new(x + 1, y + 1, field_w - 2, h - 2),
+                &rack::hex(d.field),
+                5,
+            );
+            let top = y + (h - 12) / 2;
+            c.surface
+                .fill(R::new(x + 10, top, 10, 10), &rack::hex(d.dim), 5);
+            c.surface
+                .fill(R::new(x + 11, top + 1, 8, 8), &rack::hex(d.field), 4);
+            for i in 0..4 {
+                c.surface
+                    .fill(R::new(x + 18 + i, top + 8 + i, 2, 2), &rack::hex(d.dim), 1);
+            }
+            let blank = self.filter.is_none() && self.view.filter.is_empty();
+            let room = field_w - 57;
+            // Keep the caret in view when editing in the middle of a long
+            // Unicode query. CORE clips the suffix at the field boundary.
+            let text = if let Some(input) = &self.filter {
+                let (before, after) = input.text().split_at(input.cursor());
+                let mut start = before.len();
+                for (index, _) in before.char_indices().rev() {
+                    if desk::width(&before[index..], FONT, false) + 8 > room {
+                        break;
+                    }
+                    start = index;
+                }
+                format!("{}|{after}", &before[start..])
+            } else if blank {
+                "Filter files".into()
+            } else {
+                self.view.filter.clone()
+            };
+            desk::label(
+                &mut c.surface,
+                R::new(x + 30, y, room, h),
+                text,
+                if blank { d.dim } else { d.ink },
+                FONT,
+                false,
+            );
+            desk::label_centered(
+                &mut c.surface,
+                R::new(x + field_w - 24, y, 20, h),
+                "/",
+                d.dim,
+                SMALL,
+                false,
+            );
+            c.hits
+                .push((c.cells(r, c.rect.y, 2), RackHit::Action(Action::Filter)));
+            x += field_w;
+        }
+        if layout > 0 {
+            c.push_button(
+                d,
+                R::new(limit - w, y, w, h),
+                "Balance",
+                RackHit::Action(Action::ToggleLayout),
+                false,
+                (c.rect.y, 2),
+            );
+            x = limit;
+        }
+        view_switch(c, d, menu, self.commander, x, end);
+    }
+}
+
+pub(super) fn summary(c: &mut Canvas<'_>, d: &Desk, view: &panels::stack::View<'_>, list: Rect) {
+    let (y, h) = c.band(list.bottom());
+    if h < 12 || y + h > c.surface.height {
+        return;
+    }
+    let (left, right) = c.sides();
+    let marked = view
+        .rows
+        .iter()
+        .filter(|row| row.mark == panels::stack::Mark::Marked)
+        .count();
+    let text = if marked > 0 {
+        format!("{marked} marked")
+    } else if !view.focused {
+        "No selection".into()
+    } else if let Some(row) = view.rows.get(view.cursor) {
+        if row.size.trim().is_empty() {
+            "1 selected".into()
+        } else {
+            format!("1 selected   ·   {}", row.size)
+        }
+    } else {
+        "0 selected".into()
+    };
+    c.surface
+        .fill(R::new(left, y, right - left, 1), &rack::hex(d.shadow), 0);
+    let mut end = right - PAD;
+    if let Some((total, free)) = view
+        .space
+        .filter(|(total, _)| *total > 0 && right - left > 320)
+    {
+        let free_label = format!("{} free", crate::fold::format::size(free));
+        let w = desk::width(&free_label, SMALL, false) + 6;
+        desk::label_right(
+            &mut c.surface,
+            R::new(end - w, y, w, h),
+            free_label,
+            d.dim,
+            SMALL,
+            false,
+        );
+        end -= w + 84;
+        let used = (u128::from(total.saturating_sub(free)) * 72 / u128::from(total)) as u16;
+        c.surface
+            .fill(R::new(end, y + h / 2 - 2, 72, 4), &rack::hex(d.shadow), 2);
+        if used > 0 {
+            c.surface
+                .fill(R::new(end, y + h / 2 - 2, used, 4), &rack::hex(d.mint()), 2);
+        }
+    }
+    desk::label(
+        &mut c.surface,
+        R::new(left + PAD, y, end.saturating_sub(left + PAD), h),
+        text,
+        d.dim,
+        SMALL,
+        false,
+    );
+}

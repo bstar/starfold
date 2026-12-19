@@ -200,7 +200,7 @@ fn pixel_placements(
         .iter()
         .map(|r| {
             if *r == regions.status {
-                status
+                if r.height == 4 { 62 } else { status }
             } else if Some(*r) == regions.tabs {
                 // Comfortable label/control height without an extra outer top margin.
                 if r.height >= 5 {
@@ -333,7 +333,10 @@ fn pixel_placements(
     };
     if tab_divider && !gridded {
         // Compact fallback also joins the two rows without moving the list.
-        targets[0].height = targets[1].y.saturating_sub(targets[0].y + 1);
+        let top = (targets[0].y + heights[0] + 1).min(targets[1].y);
+        targets[0].height = top.saturating_sub(targets[0].y + 1);
+        targets[1].height += targets[1].y - top;
+        targets[1].y = top;
     }
     let mut result = Vec::new();
     if let Some(sidebar) = regions.tabs.filter(|_| regions.workspace_sidebar) {
@@ -1659,6 +1662,7 @@ impl App {
         let _rack = panels::stack::rack_scope(
             pixels && layout::rack_browser(&regions),
             self.theme.desktop_chrome(),
+            self.layout.outline && !self.layout.studio,
         );
         // The preview may have changed the list capacity during this draw.
         // Clamp against that allocation before building native rows and hits.
@@ -2309,6 +2313,7 @@ impl App {
             std::mem::discriminant(hit).hash(&mut targets);
             match hit {
                 RackHit::Action(action) => action.hash(&mut targets),
+                RackHit::Transfer(kind) => std::mem::discriminant(kind).hash(&mut targets),
                 RackHit::View(commander) => commander.hash(&mut targets),
                 RackHit::Word(word) => std::mem::discriminant(word).hash(&mut targets),
                 RackHit::Pane(pane, action) => (pane, action).hash(&mut targets),
@@ -2956,6 +2961,7 @@ impl Controller for App {
         let _rack = panels::stack::rack_scope(
             self.layout.native_rack && self.layout.last.as_ref().is_some_and(layout::rack_browser),
             self.theme.desktop_chrome(),
+            self.layout.outline && !self.layout.studio,
         );
         App::tick(self);
         self.tick_video();
@@ -3039,6 +3045,7 @@ impl Controller for App {
         let _rack = panels::stack::rack_scope(
             self.layout.native_rack && self.layout.last.as_ref().is_some_and(layout::rack_browser),
             self.theme.desktop_chrome(),
+            self.layout.outline && !self.layout.studio,
         );
         if self.graphical.as_ref().unwrap().authorization.is_some() {
             use std::io::Write;
@@ -3232,7 +3239,24 @@ impl Controller for App {
                     }
                     .cloned();
                     if let Some(p) = placement {
-                        if let Some((sx, sy)) = project(&p, captured) {
+                        if let Some((sx, mut sy)) = project(&p, captured) {
+                            // CORE's padded third row straddles Outline's fixed-height
+                            // toolbar and the path below it. Resolve that shared row
+                            // at the same pixel boundary used to paint the toolbar.
+                            if self.layout.outline && sy == p.source.y + 2 && p.overlay.is_none()
+                                && self.layout.last.as_ref().is_some_and(|regions| {
+                                    let stack = regions.rect_of(ModuleId::Stack);
+                                    p.source == stack.into() || (self.commander &&
+                                        (p.source == regions.pane(0).into() || p.source == regions.pane(1).into()))
+                                })
+                            {
+                                let py = pixel.map_or_else(
+                                    || (2 * u32::from(y) + 1) * v.height / (2 * u32::from(v.rows.max(1))),
+                                    |[_, py]| py,
+                                );
+                                let edge = u32::from(p.target.y) + rack_scene::OUTLINE_MENU_HEIGHT;
+                                sy = p.source.y + if py < edge { 1 } else { 3 };
+                            }
                             if self.overlays.is_open() && action == "down" {
                                 tracing::debug!(sx, sy, source = ?p.source, target = ?p.target, "Graphical modal pointer projected");
                             }
@@ -6988,6 +7012,7 @@ mod tests {
                             app.graphical.as_ref().unwrap().uses_pixel_layout()
                                 && layout::rack_browser(&regions),
                             app.theme.desktop_chrome(),
+                            app.layout.outline && !app.layout.studio,
                         );
                         if app.commander {
                             pane_rect(regions.rect_of(ModuleId::Stack), app.active_pane)
@@ -7210,6 +7235,56 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn balance_shared_controls_keep_the_source_pane_and_confirm_transfers() {
+        let mut cfg = Config::default();
+        cfg.ui.theme = "playtronics".into();
+        let (core, fake) = crate::ui::fake::handle(cfg.core());
+        let mut app = App::new(core, cfg, fake.home().join("config.toml"), None, Graphics::disabled());
+        app.enable_graphical();
+        app.graphical.as_mut().unwrap().pixel_layout = true;
+        app.graphical.as_mut().unwrap().skin_mode = true;
+        app.core.send(Command::RestoreCommander {
+            dirs: [fake.fixture.path("projects/starwire"), fake.home().to_path_buf()],
+            active: 0,
+            enabled: true,
+        });
+        fake.pump();
+        app.tick();
+        let viewport = Viewport { columns: 160, rows: 60, width: 1600, height: 1200, generation: 1 };
+        for width in [520, 1600] {
+            Controller::scene(&mut app, Viewport { width, ..viewport });
+            let hits = &app.graphical.as_ref().unwrap().rack_hits;
+            let filters: Vec<_> = hits.iter().filter(|(_, hit)| matches!(hit, RackHit::Action(Action::Filter))).collect();
+            assert_eq!(filters.len(), 1);
+            let rect = filters[0].0;
+            let stack = app.layout.last.as_ref().unwrap().rect_of(ModuleId::Stack);
+            let target = app.graphical.as_ref().unwrap().placements.iter()
+                .find(|p| p.source.y == stack.y && p.source.x > stack.x).unwrap().target;
+            let px = u32::from(rect.x + rect.width / 2) * width / 160;
+            Controller::input(&mut app, Input::Pointer {
+                pixel: Some([px, u32::from(target.y) + 30]),
+                action: "down".into(), button: 0, x: 0, y: 0, modifiers: 0,
+            });
+            assert!(app.filter.is_some());
+            assert_eq!(app.active_pane, 0);
+            app.key(KeyEvent::from(KeyCode::Esc));
+        }
+        app.focus_pane(1);
+        fake.pump();
+        app.tick();
+        for kind in [OpKind::Copy, OpKind::Move] {
+            Controller::scene(&mut app, viewport);
+            let rect = app.graphical.as_ref().unwrap().rack_hits.iter()
+                .find(|(_, hit)| matches!(hit, RackHit::Transfer(k) if *k == kind)).unwrap().0;
+            app.graphical_pointer("down", 0, rect.x + rect.width / 2, rect.y, 0);
+            assert_eq!(app.active_pane, 1);
+            assert!(app.overlays.is_open());
+            assert!(app.core.state().queue.is_empty());
+            app.overlays.close();
         }
     }
 

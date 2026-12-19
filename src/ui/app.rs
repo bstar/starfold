@@ -4151,6 +4151,7 @@ impl App {
             panels::stack::rack_scope(
                 self.layout.native_rack && layout::rack_browser(&regions),
                 self.theme.desktop_chrome(),
+                self.layout.outline && !self.layout.studio,
             );
 
         #[cfg(feature = "terminal-graphics")]

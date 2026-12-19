@@ -390,6 +390,35 @@ impl Desk {
         s.fill(R::new(x + 1, y + 5, 14, 8), &face, 0);
     }
 
+    /// Outline artwork uses only the cached name, never file contents.
+    pub fn file_icon(&self, s: &mut Surface, x: u16, y: u16, name: &str) {
+        use crate::fold::file_type::{classify, FileType};
+        if x + 16 > s.width || y + 14 > s.height { return; }
+        match classify(std::path::Path::new(name), &[]) {
+            FileType::Video => {
+                let ink = self.lilac();
+                self.frame(s, R::new(x+1, y+1, 14, 12), ink, ink);
+                for dx in [4, 11] {
+                    s.fill(R::new(x+dx, y+2, 1, 10), &hex(ink), 0);
+                }
+                for dy in [4, 7, 10] {
+                    for dx in [2, 12] {
+                        s.fill(R::new(x+dx, y+dy, 2, 1), &hex(ink), 0);
+                    }
+                }
+            }
+            FileType::Image => {
+                let ink = self.mint();
+                self.frame(s, R::new(x+1, y+1, 14, 12), ink, ink);
+                s.fill(R::new(x+4, y+3, 2, 2), &hex(ink), 1);
+                for (i, dy) in [10,9,8,9,10,9,8,7,6,7,8,9].into_iter().enumerate() {
+                    s.fill(R::new(x+2+i as u16, y+dy, 1, 2), &hex(ink), 0);
+                }
+            }
+            _ => self.document(s, x, y),
+        }
+    }
+
     /// The design's document: a white sheet with a turned corner.
     pub fn document(&self, s: &mut Surface, x: u16, y: u16) {
         if x + 16 > s.width || y + 14 > s.height {

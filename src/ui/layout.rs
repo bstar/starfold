@@ -229,7 +229,10 @@ impl LayoutState {
 
         // The status line first, off the bottom, because it is never hidden,
         // never focused and never resized.
-        let status_rows = if self.native_rack || extra > 0 { 2 } else { 1 };
+        let status_rows = if self.native_rack && self.outline && !self.studio
+            && queued == 0 && !self.ops_active && area.height >= 36 {
+            4
+        } else if self.native_rack || extra > 0 { 2 } else { 1 };
         let status = Rect {
             y: area.y + area.height - status_rows,
             height: status_rows,
@@ -293,7 +296,9 @@ impl LayoutState {
             // pixel area, adding padding around the fixed-size filenames.
             let logical_height = body.height;
             let available = logical_height.saturating_sub(stack_floor + ops + gaps);
-            let default_rows = if self.outline {
+            let default_rows = if self.outline && !self.studio {
+                (u32::from(logical_height) * 55 / 100) as u16
+            } else if self.outline {
                 logical_height / 2
             } else {
                 logical_height * 2 / 5

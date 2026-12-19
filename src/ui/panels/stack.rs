@@ -27,6 +27,7 @@ enum Rows {
     /// Desktop chrome: column labels above only. Its toolbar shares the rule's
     /// row and its summary lives in the status bar.
     Desk,
+    Balance,
 }
 thread_local! {
     static RACK_COLUMNS: std::cell::Cell<Rows> = const { std::cell::Cell::new(Rows::Cells) };
@@ -39,10 +40,11 @@ impl Drop for RackScope {
 }
 /// Match the full native browser's reserved rows across drawing and input.
 /// `desk` selects the desktop chrome's leaner arrangement.
-pub fn rack_scope(enabled: bool, desk: bool) -> RackScope {
+pub fn rack_scope(enabled: bool, desk: bool, balance: bool) -> RackScope {
     RackScope(RACK_COLUMNS.replace(match (enabled, desk) {
         (false, _) => Rows::Cells,
         (true, false) => Rows::Rack,
+        (true, true) if balance => Rows::Balance,
         (true, true) => Rows::Desk,
     }))
 }
@@ -191,6 +193,7 @@ pub fn split(body: Rect, depth: usize, fold_rows: u16) -> Split {
     let reserved_rows = match rows {
         Rows::Cells => 0,
         Rows::Rack => 4 - spare,
+        Rows::Balance => 1 - spare + u16::from(body.height >= 8),
         Rows::Desk => 1 - spare + strip,
     };
     let list = Rect {
@@ -1129,11 +1132,11 @@ mod tests {
     fn a_desk_pane_keeps_a_row_for_its_title_strip() {
         let body = Rect::new(0, 3, 80, 30);
         let rack = {
-            let _scope = rack_scope(true, false);
+            let _scope = rack_scope(true, false, false);
             split(body, 1, 1)
         };
         let desk = {
-            let _scope = rack_scope(true, true);
+            let _scope = rack_scope(true, true, false);
             split(body, 1, 1)
         };
         // Rule, strip, column labels, then the list.

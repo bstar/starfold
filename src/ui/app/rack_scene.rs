@@ -11,10 +11,13 @@ pub(super) use desk_scene::{scroller as desk_scroller, tree as desk_tree, WORD_H
 pub(super) enum RackHit {
     Action(Action),
     View(bool),
+    Transfer(OpKind),
     Word(panels::Word),
     Pane(usize, Action),
     Operation(usize),
 }
+
+pub(super) const OUTLINE_MENU_HEIGHT: u32 = 44;
 
 pub(super) fn pixel_bounds(
     rect: Rect,
@@ -571,7 +574,28 @@ impl App {
     }
     pub(super) fn rack_click(&mut self, hit: RackHit) {
         match hit {
+            RackHit::Action(Action::Filter) => {
+                self.layout.focus_set(ModuleId::Stack);
+                self.act(Action::Filter);
+            }
             RackHit::Action(action) => self.act(action),
+            RackHit::Transfer(kind) => {
+                use crate::ui::overlays::context::Request;
+                let state = self.core.state();
+                let mut sources: Vec<_> = state.selection.paths().map(Path::to_path_buf).collect();
+                if sources.is_empty() {
+                    let Some(entry) = state.cursor_entry() else { return };
+                    sources.push(entry.path.clone());
+                }
+                drop(state);
+                self.overlays.open_destination(Request {
+                    archive_options: Default::default(),
+                    kind,
+                    sources,
+                    destination: self.panes[1 - self.active_pane].dir.clone(),
+                });
+                self.repaint = true;
+            }
             RackHit::View(commander) => {
                 if self.commander != commander {
                     self.act(Action::ToggleView);
