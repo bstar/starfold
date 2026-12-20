@@ -11,6 +11,7 @@ pub(super) use desk_scene::{scroller as desk_scroller, tree as desk_tree, WORD_H
 pub(super) enum RackHit {
     Action(Action),
     View(bool),
+    FocusTrack(usize),
     SwapPanes,
     Transfer(OpKind),
     Word(panels::Word),
@@ -614,6 +615,12 @@ impl App {
                 }
                 self.refresh();
                 self.repaint = true;
+            }
+            RackHit::FocusTrack(pane) => {
+                if self.commander && self.active_pane != pane {
+                    self.focus_pane(pane);
+                    self.repaint = true;
+                }
             }
             RackHit::View(commander) => {
                 if self.commander != commander {

@@ -2127,9 +2127,12 @@ impl App {
         }
         if self.commander {
             for (i, pane) in self.panes.iter().enumerate() {
+                if regions.pane(i).is_empty() { continue; }
                 let rows = panels::stack::visible_rows(regions.pane(i), 0, 0);
                 let scroll = self.scroll.entry(pane.key).or_insert(0);
-                *scroll = starcore::list::clamp_scroll(pane.cursor, *scroll, rows);
+                *scroll = self.layout.commander_scroll(
+                    i, pane.rows.listing_revision, pane.cursor, *scroll, rows,
+                );
             }
         }
 
@@ -2644,7 +2647,7 @@ impl App {
                 }
                 self.filter = None;
                 self.core.send(Command::ToggleView);
-                self.layout.focus_set(ModuleId::Stack);
+                self.layout.switch_view_focus(self.commander);
                 self.last_preview_for = None;
                 self.refresh();
             }
@@ -4132,6 +4135,10 @@ impl App {
                 .is_some_and(|state| state.uses_pixel_layout());
             self.layout.desk = self.layout.native_rack && self.theme.rack.desk().is_some();
             self.layout.outline = self.layout.desk && self.theme.outline();
+            let adaptive = self.graphical.as_ref()
+                .filter(|g| self.layout.outline && g.list_pages)
+                .and_then(|g| g.viewport.map(|v| v.width));
+            self.layout.native_mode(adaptive, self.commander, self.active_pane);
             self.layout.cell_height = self.audio_cell_size.map_or(0, |(_, h)| h);
             if pixels && area.width >= layout::MIN_COLS + 4 && area.height >= layout::MIN_ROWS + 2 {
                 padding = (1, 0);
@@ -4176,7 +4183,7 @@ impl App {
             panels::stack::rack_scope(
                 self.layout.native_rack && layout::rack_browser(&regions),
                 self.theme.desktop_chrome(),
-                self.layout.outline && !self.layout.studio,
+                self.layout.balance_controls(),
             );
 
         #[cfg(feature = "terminal-graphics")]
@@ -4235,6 +4242,7 @@ impl App {
         if self.commander {
             for pane in 0..self.panes.len() {
                 let rect = regions.pane(pane);
+                if rect.is_empty() { continue; }
                 let view = self.pane_view(pane);
                 // The spaced heading and the active marker fit exactly at 30
                 // columns without the dash. Keep the marker visible there.
@@ -4350,6 +4358,7 @@ impl App {
             && self.editor.is_none();
         if self.commander {
             for pane in 0..self.panes.len() {
+                if regions.pane(pane).is_empty() { continue; }
                 panels::highlight_header_hotkeys(
                     regions.pane(pane),
                     ModuleId::Stack,

@@ -81,6 +81,9 @@ pub struct Regions {
     /// The whole of it, padding already taken off.
     pub area: Rect,
     pub studio: bool,
+    /// Negotiated Playtronics layout. Only the active track is allocated at panel widths.
+    pub adaptive: bool,
+    pub compact_pane: Option<usize>,
     /// One rect per module, indexed by [`ModuleId::index`], in [`COLUMN`]
     /// order. Native rows occupy the browser width beside workspace navigation.
     modules: [Rect; 3],
@@ -103,6 +106,9 @@ pub struct Regions {
 impl Regions {
     pub fn pane(&self, index: usize) -> Rect {
         let stack = self.rect_of(ModuleId::Stack);
+        if let Some(active) = self.compact_pane {
+            return if active == index { stack } else { Rect::default() };
+        }
         if !self.studio {
             return pane_rect(stack, index);
         }
@@ -128,6 +134,16 @@ impl Regions {
     }
 }
 
+/// A smaller list may need to reveal the cursor without the user scrolling.
+/// Keep one reversible adjustment per Commander track in this workspace.
+#[derive(Clone, Copy)]
+struct CompactScroll {
+    listing: u64,
+    cursor: usize,
+    wide: usize,
+    compact: usize,
+}
+
 /// Which module has the keyboard, whether PREVIEW is open, and what each
 /// module is configured to grow to.
 pub struct LayoutState {
@@ -150,6 +166,14 @@ pub struct LayoutState {
     pub outline: bool,
     pub cell_height: u16,
     pub studio: bool,
+    /// Indexed by mode and width class, per workspace. Legacy presentation
+    /// keeps its own row request, including across a temporary cell switch.
+    adaptive_slot: Option<usize>,
+    saved_rows: [Option<u16>; 5],
+    compact_pane: Option<usize>,
+    inspector_cols: Option<u16>,
+    mode_focus: [ModuleId; 2],
+    compact_scroll: [Option<CompactScroll>; 2],
     /// Temporary expansion never overwrites the user's divider position.
     pub preview_expanded: bool,
     /// An embedded player reserves ten body rows when possible, five at
@@ -191,6 +215,12 @@ impl LayoutState {
             outline: false,
             cell_height: 0,
             studio: false,
+            adaptive_slot: None,
+            saved_rows: [None; 5],
+            compact_pane: None,
+            inspector_cols: None,
+            mode_focus: [ModuleId::Stack; 2],
+            compact_scroll: [None; 2],
             preview_expanded: false,
             audio_active: false,
             editor_active: false,
@@ -204,9 +234,67 @@ impl LayoutState {
         }
     }
 
-    /// The whole geometry of one frame, or `None` when the terminal is too
-    /// small to draw anything honest in.
-    ///
+    #[cfg(feature = "terminal-graphics")]
+    pub fn native_mode(&mut self, width: Option<u32>, commander: bool, active: usize) {
+        let slot = width.map(|w| usize::from(commander) + 2 * usize::from(w <= 780));
+        self.compact_pane = (slot == Some(3)).then_some(active);
+        if self.adaptive_slot != slot {
+            self.preview_resize = None;
+            self.saved_rows[self.adaptive_slot.unwrap_or(4)] = self.native_preview_rows;
+            if self.adaptive_slot.is_none() && self.saved_rows[..4].iter().all(Option::is_none) {
+                self.saved_rows[..4].fill(self.native_preview_rows);
+            }
+            self.native_preview_rows = self.saved_rows[slot.unwrap_or(4)];
+            self.adaptive_slot = slot;
+        }
+    }
+
+    pub fn commander_scroll(
+        &mut self,
+        pane: usize,
+        listing: u64,
+        cursor: usize,
+        top: usize,
+        rows: usize,
+    ) -> usize {
+        let saved = &mut self.compact_scroll[pane];
+        let compact = self.compact_pane.is_some();
+        let clamped = starcore::list::clamp_scroll(cursor, top, rows);
+        // Track even a compact view that initially fits. A later cursor
+        // move past its last row is navigation, not a resize adjustment.
+        let wide = match saved.take() {
+            Some(anchor) if (listing, cursor, top)
+                == (anchor.listing, anchor.cursor, anchor.compact) => anchor.wide,
+            Some(_) => clamped,
+            None => top,
+        };
+        if compact {
+            *saved = Some(CompactScroll { listing, cursor, wide, compact: clamped });
+            clamped
+        } else if wide != top {
+            starcore::list::clamp_scroll(cursor, wide, rows)
+        } else {
+            clamped
+        }
+    }
+
+    pub fn switch_view_focus(&mut self, from_commander: bool) {
+        self.preview_resize = None;
+        if self.adaptive_slot.is_some() {
+            // Refresh must not clamp the restored scroll against the
+            // departing view's file capacity before the next solve.
+            self.last = None;
+            self.mode_focus[usize::from(from_commander)] = self.focus();
+            self.focus_set(self.mode_focus[usize::from(!from_commander)]);
+        } else {
+            self.focus_set(ModuleId::Stack);
+        }
+    }
+
+    pub fn balance_controls(&self) -> bool {
+        self.outline && (self.adaptive_slot.is_some() || !self.studio)
+    }
+
     /// `queued` is how many entries are in the operations queue, for
     /// OPERATIONS' open height. Whether an op is currently running changes
     /// no height: the module stays at whatever height focus already gives
@@ -232,14 +320,16 @@ impl LayoutState {
         } else {
             MIN_ROWS + 3 * extra + gutters
         };
-        if area.width < MIN_COLS || area.height < min_rows {
+        let adaptive = self.adaptive_slot.is_some() && desk;
+        let min_cols = if adaptive { 36 } else { MIN_COLS };
+        if area.width < min_cols || area.height < min_rows {
             self.last = None;
             return None;
         }
 
         // The status line first, off the bottom, because it is never hidden,
         // never focused and never resized.
-        let status_rows = if self.native_rack && self.outline && !self.studio
+        let status_rows = if !adaptive && self.native_rack && self.outline && !self.studio
             && queued == 0 && !self.ops_active && area.height >= 36 {
             4
         } else if self.native_rack || extra > 0 { 2 } else { 1 };
@@ -306,7 +396,9 @@ impl LayoutState {
             // pixel area, adding padding around the fixed-size filenames.
             let logical_height = body.height;
             let available = logical_height.saturating_sub(stack_floor + ops + gaps);
-            let default_rows = if self.outline && !self.studio {
+            let default_rows = if adaptive {
+                logical_height * 2 / 5
+            } else if self.outline && !self.studio {
                 let tall = u32::from(area.height) * u32::from(self.cell_height) > 1050;
                 (u32::from(logical_height) * if tall { 66 } else { 57 } / 100) as u16
             } else if self.outline {
@@ -343,9 +435,35 @@ impl LayoutState {
                 } else {
                     Visibility::Hidden
                 });
+            let browser_height = |rows: u16| {
+                if !self.outline || self.cell_height == 0 {
+                    return rows;
+                }
+                let content = u32::from(rows.saturating_sub(3)) * u32::from(self.cell_height);
+                let pitch = u32::from(BALANCE_ROW_PX);
+                ((content + pitch / 2) / pitch + 3).max(11).min(u32::from(rows)) as u16
+            };
             // Keep the preference when a small viewport or expanded media
             // temporarily needs the full-width preview.
-            if self.studio && self.outline && self.preview_open && !self.preview_expanded
+            if self.adaptive_slot == Some(0) && self.preview_open && !self.preview_expanded
+                && !self.audio_active && !self.editor_active && self.native_preview_rows != Some(u16::MAX)
+                && body.width >= 72
+            {
+                let max = body.width - gap - 40;
+                let cols = self.inspector_cols.unwrap_or((u32::from(body.width) * 36 / 100) as u16)
+                    .clamp(28, max);
+                let side = Node::row(vec![
+                    Node::pane(ModuleId::Stack),
+                    Node::pane(ModuleId::Preview).width(Size::fixed(cols)),
+                ]).gap(gap);
+                let rows = body.height.saturating_sub(ops + gap);
+                let browser = browser_height(rows);
+                let logical = Rect { height: body.height - (rows - browser), ..body };
+                self.finish(Node::column(vec![side, operations]).gap(gap), logical, area, status, tabs);
+                self.last.as_mut().unwrap().browser_spare = rows - browser;
+                return self.last.as_ref();
+            }
+            if !adaptive && self.studio && self.outline && self.preview_open && !self.preview_expanded
                 && !self.audio_active && self.native_preview_rows != Some(u16::MAX)
                 && body.width >= 100 && body.height.saturating_sub(ops + gap) >= 2 * stack_floor + 1
             {
@@ -359,14 +477,6 @@ impl LayoutState {
             // Keep the Preview allocation in terminal rows. Only the file
             // browser uses the study's 32px pitch, with one logical row per
             // entry for scrolling, drag targets and keyboard navigation.
-            let browser_height = |rows: u16| {
-                if !self.outline || self.cell_height == 0 {
-                    return rows;
-                }
-                let content = u32::from(rows.saturating_sub(3)) * u32::from(self.cell_height);
-                let pitch = u32::from(BALANCE_ROW_PX);
-                ((content + pitch / 2) / pitch + 3).max(11).min(u32::from(rows)) as u16
-            };
             let browser_rows = browser_height(stack_rows);
             let balance_max_rows = (self.outline && self.cell_height > 0 && self.preview_open
                 && !self.editor_active && !self.audio_active).then(|| {
@@ -501,7 +611,9 @@ impl LayoutState {
         self.focus.reconcile(&panes);
         self.last = Some(Regions {
             area,
-            studio: modules[ModuleId::Preview.index()].x > modules[ModuleId::Stack.index()].x && self.studio,
+            studio: modules[ModuleId::Preview.index()].x > modules[ModuleId::Stack.index()].x && (self.studio || self.adaptive_slot == Some(0)),
+            adaptive: self.adaptive_slot.is_some(),
+            compact_pane: self.compact_pane,
             modules,
             browser_spare: 0,
             balance_max_rows: None,
@@ -520,7 +632,16 @@ impl LayoutState {
         let Some(regions) = &self.last else {
             return false;
         };
-        if regions.studio { return false; }
+        if regions.studio {
+            if !regions.adaptive { return false; }
+            let cols = regions.rect_of(ModuleId::Preview).width;
+            let max = cols + regions.rect_of(ModuleId::Stack).width.saturating_sub(40);
+            self.preview_resize = Some(
+                ResizeCapture::new(y, cols, 28, max, ResizeEdge::Leading)
+                    .step(row_pixels.clamp(1, i32::from(u16::MAX)) as u16),
+            );
+            return true;
+        }
         let extra = starcore::chrome::frame::extra_rows();
         let rows = regions
             .rect_of(ModuleId::Preview)
@@ -546,6 +667,9 @@ impl LayoutState {
             return false;
         };
         let rows = capture.size_at(y);
+        if self.last.as_ref().is_some_and(|r| r.adaptive && r.studio) {
+            return self.inspector_cols.replace(rows) != Some(rows);
+        }
         let changed = self.native_preview_rows != Some(rows);
         self.preview_expanded = false;
         self.native_preview_rows = Some(rows);
@@ -640,6 +764,24 @@ fn inset(area: Rect, pad: (u16, u16)) -> Rect {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "terminal-graphics")]
+    #[test]
+    fn compact_scroll_only_reverses_geometry_changes() {
+        let mut layout = LayoutState::new(10, 6, 2);
+        layout.native_mode(Some(780), true, 0);
+        assert_eq!(layout.commander_scroll(0, 1, 7, 0, 4), 4);
+        assert_eq!(layout.commander_scroll(1, 2, 3, 0, 4), 0);
+        assert_eq!(layout.commander_scroll(1, 2, 4, 0, 4), 1);
+        layout.native_mode(Some(1500), true, 0);
+        assert_eq!(layout.commander_scroll(0, 1, 7, 4, 9), 0);
+        assert_eq!(layout.commander_scroll(1, 2, 4, 1, 9), 1);
+
+        layout.native_mode(Some(780), true, 0);
+        assert_eq!(layout.commander_scroll(0, 1, 7, 0, 4), 4);
+        layout.native_mode(Some(1500), true, 0);
+        assert_eq!(layout.commander_scroll(0, 3, 7, 4, 9), 4);
+    }
 
     #[test]
     fn outline_expands_the_queue_only_on_focus() {

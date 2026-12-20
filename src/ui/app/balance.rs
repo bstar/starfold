@@ -20,8 +20,16 @@ impl App {
             &rack::hex(d.shadow),
             0,
         );
-        let last = !self.commander || pane == 1;
-        if pane == 0 {
+        let compact = self.layout.last.as_ref().is_some_and(|r| r.compact_pane.is_some());
+        let last = !self.commander || pane == 1 || compact;
+        if compact {
+            for (i, label) in ["L", "R"].into_iter().enumerate() {
+                let face = R::new(x, y, 36, h);
+                c.push_button(d, face, label, RackHit::FocusTrack(i), i == pane, (c.rect.y, 2));
+                x += 40;
+            }
+        }
+        if pane == 0 && !compact {
             let end = if self.commander { end.min(c.surface.width.saturating_sub(26)) } else { end };
             let actions = if self.commander {
                 [
@@ -180,7 +188,8 @@ impl App {
                 .push((c.cells(r, c.rect.y, 2), RackHit::Action(Action::Filter)));
             x += field_w;
         }
-        view_switch(c, d, menu, self.commander, x, end);
+        let cue = self.graphical.as_ref().and_then(|g| g.mode_start);
+        view_switch(c, d, menu, self.commander, x, end, cue);
     }
 }
 

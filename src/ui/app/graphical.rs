@@ -24,7 +24,9 @@ pub(super) struct State {
     pub(super) cell_mode: bool,
     pub(super) presentation_switch: bool,
     pub(super) animated_images: bool,
-    list_pages: bool,
+    pub(super) list_pages: bool,
+    last_mode: Option<bool>,
+    mode_start: Option<Instant>,
     pub(super) surface_mode: bool,
     pub(super) skin_mode: bool,
     padded_chrome: bool,
@@ -41,7 +43,7 @@ pub(super) struct State {
     /// The panes whose strip words are hit by pixels, and their words: a
     /// press on such a word's cell slot is not a press on the word.
     strip_panes: Vec<(Rect, Vec<panels::Word>)>,
-    viewport: Option<Viewport>,
+    pub(super) viewport: Option<Viewport>,
     preserved_preview: Option<(u16, u16)>,
     pointer_capture: Option<starcore::terminal_graphics::placement::Placement>,
     pub(super) audio_pointer_held: bool,
@@ -170,7 +172,14 @@ fn pixel_placements(
     } else {
         (metrics.inset, metrics.gap, 164, 28)
     };
-    let status = if outline || !desk { 40 - bottom_inset } else { status };
+    let gap = if regions.adaptive { 1 } else { gap };
+    let status = if regions.adaptive {
+        40
+    } else if outline || !desk {
+        40 - bottom_inset
+    } else {
+        status
+    };
     // Kitty owns the space outside the terminal grid. Use the full app
     // background, keeping padding inside panels rather than around the frame.
     let sidebar_width = if regions.workspace_sidebar { sidebar } else { 0 };
@@ -390,6 +399,13 @@ fn pixel_placements(
             continue;
         }
         if regions.studio && source == stack {
+            if regions.adaptive {
+                // Keep every atlas band integral. Absorb the remainder in
+                // the header padding, never in individual file hit targets.
+                let rows = stack.height.saturating_sub(3).max(1);
+                let room = target.height.saturating_sub(2 * inset + DESK_TITLE_GAP + toolbar_room);
+                toolbar_room += room % rows;
+            }
             let width = (u32::from(target.width) * u32::from(stack.width)
                 / u32::from(regions.area.width)) as u16;
             let start = width + 1;
@@ -402,7 +418,7 @@ fn pixel_placements(
             } else {
                 result.push(Placement::new(stack.into(), R::new(target.x, target.y, width, target.height)));
             }
-        } else if commander && source == regions.rect_of(ModuleId::Stack) {
+        } else if commander && regions.compact_pane.is_none() && source == stack {
             // Outline draws the divider inside the file area. The shared
             // menu bar and its pointer mapping run across the entire width.
             let pane_gap = if outline { 0 } else { gap };
@@ -794,9 +810,15 @@ impl App {
             (u32::from(x) * 2 + 1) * v.width / (u32::from(v.columns).max(1) * 2),
             (u32::from(y) * 2 + 1) * v.height / (u32::from(v.rows).max(1) * 2),
         ]);
+        let side = self.layout.last.as_ref().is_some_and(|r| r.adaptive && r.studio);
+        let (position, step) = if side {
+            (px, v.width / u32::from(v.columns.max(1)))
+        } else {
+            (py, v.height / u32::from(v.rows.max(1)))
+        };
         if self.layout.preview_resize.is_some() {
             if matches!(action, "drag" | "up") {
-                if self.layout.resize_preview(py as i32) {
+                if self.layout.resize_preview(position as i32) {
                     self.repaint = true;
                 }
                 if action == "up" {
@@ -825,8 +847,7 @@ impl App {
             return false;
         }
         self.layout.begin_preview_resize(
-            py as i32,
-            (v.height / u32::from(v.rows).max(1)).max(1) as i32,
+            position as i32, step.max(1) as i32,
         )
     }
 
@@ -1671,6 +1692,19 @@ impl App {
         state.breadcrumb_hits.clear();
         state.resize_handle = None;
         state.viewport = Some(viewport);
+        // Never change hit geometry during the short local mode cue.
+        if state.list_pages && state.pixel_layout && self.theme.outline()
+            && !state.cell_mode && !self.cfg.ui.reduced_motion
+            && std::env::var_os("SSH_CONNECTION").is_none()
+            && std::env::var_os("SSH_TTY").is_none()
+        {
+            if state.last_mode.replace(self.commander).is_some_and(|old| old != self.commander) {
+                state.mode_start = Some(Instant::now());
+            }
+        } else {
+            state.mode_start = None;
+            state.last_mode = None;
+        }
         // Keep compact chrome at the established terminal floor. A period
         // desktop has no compact form: it keeps its own chrome down to the
         // smallest window its layout allows.
@@ -1728,7 +1762,7 @@ impl App {
         let _rack = panels::stack::rack_scope(
             pixels && layout::rack_browser(&regions),
             self.theme.desktop_chrome(),
-            self.layout.outline && !self.layout.studio,
+            self.layout.balance_controls(),
         );
         // The preview may have changed the list capacity during this draw.
         // Clamp against that allocation before building native rows and hits.
@@ -1908,6 +1942,7 @@ impl App {
                 } else {
                     regions.rect_of(ModuleId::Stack)
                 };
+                if rect.is_empty() { continue; }
                 let view = if self.commander {
                     self.pane_view(pane)
                 } else {
@@ -2386,7 +2421,7 @@ impl App {
                 RackHit::View(commander) => commander.hash(&mut targets),
                 RackHit::Word(word) => std::mem::discriminant(word).hash(&mut targets),
                 RackHit::Pane(pane, action) => (pane, action).hash(&mut targets),
-                RackHit::Operation(index) => index.hash(&mut targets),
+                RackHit::FocusTrack(index) | RackHit::Operation(index) => index.hash(&mut targets),
                 RackHit::StopActive(id) => id.hash(&mut targets),
             }
         }
@@ -2744,7 +2779,7 @@ impl App {
                 }
             }
             state.placements = scene.placements.clone();
-            if !modal && self.layout.preview_open && !regions.studio {
+            if !modal && self.layout.preview_open && (!regions.studio || regions.adaptive) {
                 if let Some(p) = scene
                     .placements
                     .iter()
@@ -2759,6 +2794,11 @@ impl App {
                         p.target.width,
                         16,
                     );
+                    let handle = if regions.studio {
+                        starcore::native_surface::PixelRect::new(
+                            p.target.x.saturating_sub(5), p.target.y, 10, p.target.height,
+                        )
+                    } else { handle };
                     state.resize_handle = Some(handle);
                     scene.resize_handles.push(handle);
                 }
@@ -2895,6 +2935,7 @@ impl Controller for App {
             .layout
             .last
             .as_ref()
+            .filter(|r| !r.adaptive && !(state.list_pages && self.theme.outline()))
             .zip(state.viewport)
             .map(|(r, v)| (r.rect_of(ModuleId::Preview).height, v.rows));
         state.cell_mode = cells;
@@ -2926,6 +2967,9 @@ impl Controller for App {
                     .is_some_and(|worker| !worker.output.is_empty()))
         {
             return Duration::ZERO;
+        }
+        if graphics.mode_start.is_some() {
+            return Duration::from_millis(16);
         }
         let busy = (self.layout.preview_open
             && self.preview_animation.is_some()
@@ -3047,12 +3091,20 @@ impl Controller for App {
         let _rack = panels::stack::rack_scope(
             self.layout.native_rack && self.layout.last.as_ref().is_some_and(layout::rack_browser),
             self.theme.desktop_chrome(),
-            self.layout.outline && !self.layout.studio,
+            self.layout.balance_controls(),
         );
         App::tick(self);
         self.tick_video();
         let state = self.graphical.as_mut().unwrap();
-        if state.viewport.is_some_and(|v| state.rail.poll(v)) {
+        if let Some(start) = state.mode_start {
+            self.repaint = true;
+            if start.elapsed() >= Duration::from_millis(128) {
+                state.mode_start = None;
+            }
+        }
+        if !self.layout.last.as_ref().is_some_and(|r| r.adaptive)
+            && state.viewport.is_some_and(|v| state.rail.poll(v))
+        {
             self.repaint = true;
         }
         let phase = self
@@ -3135,7 +3187,7 @@ impl Controller for App {
         let _rack = panels::stack::rack_scope(
             self.layout.native_rack && self.layout.last.as_ref().is_some_and(layout::rack_browser),
             self.theme.desktop_chrome(),
-            self.layout.outline && !self.layout.studio,
+            self.layout.balance_controls(),
         );
         if self.graphical.as_ref().unwrap().authorization.is_some() {
             use std::io::Write;
@@ -9457,6 +9509,163 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn commander_restores_wide_page_after_compact_reveal_unless_navigated() {
+        let (mut cfg, core, fake) = synthetic_listing(100);
+        cfg.ui.theme = "playtronics".into();
+        let mut app = App::new(core, cfg, fake.home().join("config.toml"), None, Graphics::disabled());
+        app.enable_graphical();
+        let state = app.graphical.as_mut().unwrap();
+        state.pixel_layout = true;
+        state.list_pages = true;
+        let wide = Viewport { columns: 150, rows: 43, width: 1500, height: 860, generation: 1 };
+        let compact = Viewport { columns: 78, rows: 32, width: 780, height: 640, generation: 2 };
+        let page = |app: &mut App, v| {
+            let page = Controller::scene(app, v).list_page.unwrap();
+            assert!(page.valid(v));
+            (page.top, page.cursor)
+        };
+        app.act(Action::ToggleView);
+        app.core.send(Command::CursorTo(1));
+        app.refresh();
+        assert_eq!(page(&mut app, wide), (0, 1));
+        Controller::input(&mut app, Input::Pointer {
+            action: "scroll_down".into(), button: 0, x: 20, y: 12,
+            pixel: Some([200, 240]), modifiers: 0,
+        });
+        app.refresh();
+        for _ in 0..3 {
+            Controller::input(&mut app, Input::Key { code: "down".into(), modifiers: 0 });
+            app.refresh();
+        }
+        assert_eq!(page(&mut app, wide), (0, 7));
+        let small = page(&mut app, compact);
+        assert!(small.0 > 0 && small.1 == 7);
+        assert_eq!(page(&mut app, compact), small);
+        assert_eq!(page(&mut app, wide), (0, 7));
+
+        // Visit both tracks and Single before returning. Only the right
+        // track receives deliberate navigation while compact.
+        app.focus_pane(1);
+        app.core.send(Command::CursorTo(7));
+        app.refresh();
+        assert_eq!(page(&mut app, wide), (0, 7));
+        assert_eq!(page(&mut app, compact), small);
+        app.core.send(Command::CursorBy(-1));
+        app.refresh();
+        let moved = page(&mut app, compact);
+        assert_eq!(moved, (small.0, 6));
+        app.focus_pane(0);
+        assert_eq!(page(&mut app, compact), small);
+        app.act(Action::ToggleView);
+        page(&mut app, compact);
+        app.act(Action::ToggleView);
+        assert_eq!(page(&mut app, wide), (0, 7));
+        app.focus_pane(1);
+        assert_eq!(page(&mut app, wide), moved);
+    }
+
+    #[test]
+    fn adaptive_playtronics_tracks_keep_geometry_selection_and_divider_requests() {
+        let (mut cfg, core, fake) = synthetic_listing(512);
+        cfg.ui.theme = "playtronics".into();
+        cfg.ui.reduced_motion = true;
+        let mut app = App::new(core, cfg, fake.home().join("config.toml"), None, Graphics::disabled());
+        app.enable_graphical();
+        let state = app.graphical.as_mut().unwrap();
+        state.pixel_layout = true;
+        state.list_pages = true;
+        let wide = Viewport { columns: 150, rows: 43, width: 1500, height: 860, generation: 1 };
+        let compact = Viewport { columns: 44, width: 440, generation: 2, ..wide };
+        let geometry = |app: &mut App, v| {
+            let scene = Controller::scene(app, v);
+            let _chrome = starcore::chrome::frame::padding_scope(true);
+            let r = app.layout.last.as_ref().unwrap();
+            for p in &scene.placements {
+                p.validate(v).unwrap();
+            }
+            let target = |rect: Rect| scene.placements.iter()
+                .find(|p| p.source == rect.into()).unwrap().target;
+            assert_eq!(target(r.status).height, 40);
+            let files = target(if app.commander { r.pane(app.active_pane) }
+                else { r.rect_of(ModuleId::Stack) });
+            let preview = target(r.rect_of(ModuleId::Preview));
+            let page = scene.list_page.as_ref().unwrap();
+            assert!(page.valid(v) && page.atlas.is_some());
+            assert_eq!(page.bounds.x, files.x);
+            (files, preview, scene.resize_handles[0])
+        };
+        app.core.send(Command::CursorTo(300));
+        app.core.send(Command::ToggleMark);
+        app.refresh();
+        let (files, inspector, seam) = geometry(&mut app, wide);
+        assert_eq!(files.x + files.width + 1, inspector.x);
+        assert_eq!(files.height, inspector.height);
+        let pointer = |app: &mut App, action: &str, x| {
+            Controller::input(app, Input::Pointer {
+                action: action.into(), button: 0, x: 0, y: 0,
+                pixel: Some([x, 240]), modifiers: 0,
+            });
+        };
+        let x = u32::from(seam.x) + 5;
+        pointer(&mut app, "down", x);
+        pointer(&mut app, "drag", x - 80);
+        let resized = geometry(&mut app, wide).1;
+        pointer(&mut app, "up", x - 80);
+        assert!(resized.width > inspector.width);
+        let top = app.scroll[&app.view.frame_id];
+        app.act(Action::ToggleView);
+        let (left, shared, _) = geometry(&mut app, wide);
+        assert_eq!(shared.width, 1500);
+        assert!(shared.y >= left.y + left.height);
+        app.focus_pane(1);
+        app.core.send(Command::CursorTo(120));
+        app.core.send(Command::ToggleMark);
+        app.refresh();
+        let right = geometry(&mut app, wide).0;
+        assert_eq!(right.width, left.width);
+        assert_eq!(right.x, left.x + left.width);
+        app.layout.native_preview_rows = Some(9);
+        let wide_height = geometry(&mut app, wide).1.height;
+        let (track, below, _) = geometry(&mut app, compact);
+        assert_eq!((track.width, below.width), (440, 440));
+        assert_eq!(app.layout.last.as_ref().unwrap().pane_at(10, 8), 1);
+        for i in [0, 1] {
+            let hit = app.graphical.as_ref().unwrap().rack_hits.iter()
+                .find(|(_, hit)| matches!(hit, RackHit::FocusTrack(n) if *n == i)).unwrap().1;
+            app.rack_click(hit);
+            geometry(&mut app, compact);
+            assert_eq!(app.active_pane, i);
+        }
+        app.layout.native_preview_rows = Some(6);
+        let compact_height = geometry(&mut app, compact).1.height;
+        app.act(Action::ToggleView);
+        assert_eq!(app.view.cursor, 301); // ToggleMark advances to the next file.
+        assert_eq!(app.view.rows.marked, 1);
+        assert_eq!(geometry(&mut app, wide).1, resized);
+        assert_eq!(app.scroll[&app.view.frame_id], top);
+        let (single, lower, _) = geometry(&mut app, compact);
+        assert!(lower.y >= single.y + single.height);
+        Controller::presentation(&mut app, true);
+        let cells = Controller::scene(&mut app, wide);
+        assert!(cells.list_page.is_none());
+        assert!(!app.layout.last.as_ref().unwrap().adaptive);
+        Controller::presentation(&mut app, false);
+        assert_eq!(geometry(&mut app, wide).1, resized);
+        app.layout.focus_set(ModuleId::Preview);
+        app.act(Action::ToggleView);
+        assert_eq!(app.layout.focus(), ModuleId::Stack);
+        assert_eq!(geometry(&mut app, wide).1.height, wide_height);
+        assert_eq!(geometry(&mut app, compact).1.height, compact_height);
+        assert_eq!(app.active_pane, 1);
+        assert_eq!(app.panes[1].cursor, 121);
+        assert_eq!(app.panes[1].rows.marked, 1);
+        assert_eq!(app.panes[0].rows.marked, 0);
+        assert!(app.graphical.as_ref().unwrap().mode_start.is_none());
+        app.act(Action::ToggleView);
+        assert_eq!(app.layout.focus(), ModuleId::Preview);
     }
 
     #[test]

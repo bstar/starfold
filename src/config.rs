@@ -29,6 +29,8 @@ pub struct Config {
 pub struct Ui {
     /// A theme id, or `"system"` to follow the desktop.
     pub theme: String,
+    /// Skip native mode transitions.
+    pub reduced_motion: bool,
     /// `auto`, `kitty`, `blocks` or `off`.
     pub graphics: String,
     /// The AMP Classic pane treatment, or colors from the selected theme.
@@ -69,6 +71,7 @@ impl Default for Ui {
     fn default() -> Self {
         Self {
             theme: "catppuccin-mocha".into(),
+            reduced_motion: false,
             graphics: "auto".into(),
             graphical_palette: GraphicalPalette::Theme,
             workspace_navigation: WorkspaceNavigation::default(),

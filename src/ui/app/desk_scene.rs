@@ -174,7 +174,7 @@ fn swap_control(c: &mut Canvas<'_>, d: &Desk, menu: u16, center: i32, hovered: b
 
 /// The two segments share a single track. Snap their common edge to one
 /// controller column so the selected segment never steals its neighbor's hit.
-fn view_switch(c: &mut Canvas<'_>, d: &Desk, menu: u16, commander: bool, start: u16, end: u16) {
+fn view_switch(c: &mut Canvas<'_>, d: &Desk, menu: u16, commander: bool, start: u16, end: u16, cue: Option<Instant>) {
     let h = menu.saturating_sub(12).min(34);
     let labels = ["Single", "Commander"];
     let widths = labels.map(|label| desk::width(label, FONT, false) + 50);
@@ -194,6 +194,14 @@ fn view_switch(c: &mut Canvas<'_>, d: &Desk, menu: u16, commander: bool, start: 
         let r = R::new(left + 2, y + 2, widths[i] - 4, h - 4);
         if active {
             c.surface.fill(r, &rack::hex(d.select), 4);
+            if let Some(start) = cue {
+                let remaining = 128 - start.elapsed().as_millis().min(128) as u32;
+                let width = (u32::from(r.width) * remaining / 128) as u16;
+                if width > 0 {
+                    c.surface.fill(R::new(r.x + (r.width - width) / 2, y + h - 2, width, 2),
+                        &rack::hex(d.lilac()), 0);
+                }
+            }
         }
         let color = if active { d.lilac() } else { d.dim };
         let icon = if compact { left + (widths[i] - 14) / 2 } else { left + 15 };
@@ -743,6 +751,7 @@ impl App {
             } else {
                 stack
             };
+            if rect.is_empty() { continue; }
             let mut c = Canvas::new(rect, cell, &palette, &scene.placements);
             let height = c.surface.height;
             let menu = if d.outline() {
@@ -750,10 +759,10 @@ impl App {
             } else {
                 menu_height(&scene.placements, rect, cell)
             };
-            let balance = d.outline() && !regions.studio;
+            let balance = d.outline() && (!regions.studio || regions.adaptive);
             if balance {
                 self.balance_toolbar(&mut c, &d, menu, pane);
-                if self.commander && c.surface.width >= 48 {
+                if self.commander && regions.compact_pane.is_none() && c.surface.width >= 48 {
                     let center = if pane == 0 { i32::from(c.surface.width) - 1 } else { -1 };
                     swap_control(&mut c, &d, menu, center, self.graphical.as_ref().unwrap().swap_hovered);
                 }
@@ -787,7 +796,7 @@ impl App {
                     start += width + 12;
                 }
                 let end = c.sides().1.saturating_sub(desk::width("Help", FONT, false) + 24);
-                view_switch(&mut c, &d, menu, self.commander, start, end);
+                view_switch(&mut c, &d, menu, self.commander, start, end, None);
             }
             let mut view = if self.commander {
                 self.pane_view(pane)
@@ -1318,7 +1327,7 @@ impl App {
                 && self.graphical.as_ref().is_some_and(|g| g.list_pages)
                 && !self.view.search_active && !view.loading && view.error.is_none()
                 && !self.dnd.drag_active && self.places.is_none() && self.editor.is_none()
-                && view.rows.len() >= usize::from(list.height)
+                && !view.rows.is_empty() && list.height > 0
             {
                 let (y, h) = c.band(list.y);
                 let listing = if self.commander {
@@ -1332,7 +1341,10 @@ impl App {
                 let end = (view.scroll / 4 * 4 + usize::from(list.height) + 7)
                     .min(view.rows.first + view.rows.cached.len());
                 let count = end.saturating_sub(first);
-                let bounds = R::new(c.target.x, c.target.y + y, available, h.saturating_mul(list.height));
+                // A full-height inspector can leave blank rows after a short
+                // filtered listing. They must never become navigation targets.
+                let occupied = usize::from(list.height).min(view.rows.len().saturating_sub(view.scroll));
+                let bounds = R::new(c.target.x, c.target.y + y, available, h.saturating_mul(occupied as u16));
                 let mut page = starcore::terminal_graphics::protocol::ListPage {
                     listing, through: 0, first: first as u32, count: count as u16,
                     total: view.rows.len() as u32, top: view.scroll as u32, cursor: view.cursor as u32,
@@ -1357,7 +1369,7 @@ impl App {
             }
             if balance && body.height >= 6 {
                 balance::summary(&mut c, &d, &view, list);
-                if self.commander && pane == 0 {
+                if self.commander && regions.compact_pane.is_none() && pane == 0 {
                     c.surface.fill(R::new(c.surface.width-1, menu, 1, height-menu), &rack::hex(d.shadow), 0);
                 }
             }
@@ -1540,7 +1552,7 @@ impl App {
         }
         c.surface
             .fill(R::new(0, 0, width, 1), &rack::hex(d.light), 0);
-        let balance = d.outline() && !regions.studio;
+        let balance = d.outline() && (!regions.studio || regions.adaptive);
         let offset = if balance && area.height == 4 && height >= 48 {
             let h = 39.min(height - 12);
             for i in 0..3 {
@@ -1630,7 +1642,11 @@ impl App {
         }
         if balance {
             tail.clear();
-            tail.push(("V  Balance".into(), Some(RackHit::Action(Action::ToggleLayout))));
+            if regions.adaptive {
+                tail.push(("v  View".into(), Some(RackHit::Action(Action::ToggleView))));
+            } else {
+                tail.push(("V  Balance".into(), Some(RackHit::Action(Action::ToggleLayout))));
+            }
         }
         tail.push(("b Places".into(), Some(RackHit::Word(panels::Word::Places))));
         tail.push(("/ Filter".into(), Some(RackHit::Word(panels::Word::Filter))));
