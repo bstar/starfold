@@ -29,6 +29,7 @@ pub(super) struct State {
     pub(super) base_scrollbars: Vec<Component>,
     placements: Vec<starcore::terminal_graphics::placement::Placement>,
     rack_hits: Vec<(Rect, RackHit)>,
+    swap_hovered: bool,
     breadcrumb_hits: Vec<(Rect, usize, PathBuf)>,
     pub(super) preview_close: Option<starcore::native_surface::PixelRect>,
     /// The word buttons a desk pane's strip draws, where they are drawn.
@@ -824,6 +825,16 @@ impl App {
     }
 
     fn graphical_pointer(&mut self, action: &str, button: u8, x: u16, y: u16, modifiers: u8) {
+        if let Some(g) = &mut self.graphical {
+            let hovered = self.commander && !self.overlays.is_open()
+                && self.places.is_none() && self.tab_picker.is_none()
+                && g.rack_hits.iter().any(|(r, hit)| matches!(hit, RackHit::SwapPanes)
+                    && r.contains((x, y).into()));
+            if hovered != g.swap_hovered {
+                g.swap_hovered = hovered;
+                self.repaint = true;
+            }
+        }
         if action == "down" && self.video_words().is_some() {
             tracing::debug!(x, y, button, preview = ?self.layout.last.as_ref().map(|r| r.rect_of(ModuleId::Preview)), words = ?self.layout.last.as_ref().map(|r| starcore::chrome::header::slots(r.rect_of(ModuleId::Preview), &self.panel_words(ModuleId::Preview))), "Video preview pointer");
         }
@@ -3404,6 +3415,7 @@ impl Controller for App {
                 }
             }
             Input::CancelPointer => {
+                self.repaint |= std::mem::take(&mut self.graphical.as_mut().unwrap().swap_hovered);
                 self.cancel_video_scrub();
                 self.layout.preview_resize = None;
                 self.graphical.as_mut().unwrap().pointer_capture = None;
@@ -7476,9 +7488,17 @@ mod tests {
         let right = app.panes[1].dir.clone();
         for active in [0, 1] {
             Controller::scene(&mut app, viewport);
-            let rect = app.graphical.as_ref().unwrap().rack_hits.iter()
-                .find(|(_, hit)| matches!(hit, RackHit::SwapPanes)).unwrap().0;
-            app.graphical_pointer("down", 0, rect.x + rect.width / 2, rect.y, 0);
+            let halves: Vec<_> = app.graphical.as_ref().unwrap().rack_hits.iter()
+                .filter(|(_, hit)| matches!(hit, RackHit::SwapPanes)).map(|(r, _)| *r).collect();
+            assert_eq!(halves.len(), 2);
+            let rect = halves[active];
+            let x = rect.x + rect.width / 2;
+            app.graphical_pointer("move", 0, x, rect.y, 0);
+            assert!(app.graphical.as_ref().unwrap().swap_hovered);
+            assert_eq!(app.active_pane, 1 - active);
+            app.graphical_pointer("down", 0, x, rect.y, 0);
+            app.graphical_pointer("move", 0, x, rect.y + 4, 0);
+            assert!(!app.graphical.as_ref().unwrap().swap_hovered);
             assert_eq!(app.active_pane, active);
             assert_eq!(app.panes[active].dir, right);
             assert_eq!(app.panes[1 - active].dir, left);

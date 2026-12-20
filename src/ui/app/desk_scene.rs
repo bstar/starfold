@@ -136,25 +136,40 @@ fn menu_height(placements: &[Placement], pane: Rect, cell: (u16, u16)) -> u16 {
 
 type Placement = starcore::terminal_graphics::placement::Placement;
 
-/// Opposing arrows at the pane divider, with a full toolbar hit area.
-fn swap_control(c: &mut Canvas<'_>, d: &Desk, menu: u16, x: u16, end: u16) -> u16 {
-    if menu < 26 || end.saturating_sub(x) < 124 {
-        return x;
-    }
+// Balance paints the divider in the last column of the left surface.
+// Draw in coordinates relative to that pixel, clipping to each pane.
+fn swap_control(c: &mut Canvas<'_>, d: &Desk, menu: u16, center: i32, hovered: bool) {
+    if menu < 26 { return; }
+    let width = i32::from(c.surface.width);
+    let strip = |x: i32, y, w: i32, h| {
+        let start = (center + x).clamp(0, width);
+        let end = (center + x + w).clamp(0, width);
+        R::new(start as u16, y, (end - start) as u16, h)
+    };
     let mid = menu / 2;
-    let ink = rack::hex(d.title);
-    for (y, right) in [(mid - 4, true), (mid + 4, false)] {
-        c.surface.fill(R::new(x + 9, y, 18, 2), &ink, 1);
+    let amber = starcore::theme::color::Rgb::new(255, 190, 97);
+    let ink = rack::hex(if hovered { amber } else { amber.mix(d.face, 0.26) });
+    if hovered {
+        let bg = rack::hex(d.face.mix(amber, 0.16));
+        let h = (menu - 8).min(32);
+        for dy in 0..h {
+            let inset = match dy.min(h - dy - 1) { 0 => 4, 1 => 2, 2 | 3 => 1, _ => 0 };
+            c.surface.fill(strip(-18 + inset, mid - h / 2 + dy, 37 - 2 * inset, 1), &bg, 0);
+        }
+    }
+    for (y, direction) in [(mid - 4, 1), (mid + 4, -1)] {
+        c.surface.fill(strip(-9, y, 19, 2), &ink, 0);
         for i in 1..=4 {
-            let tip = if right { x + 25 - i } else { x + 9 + i };
             for row in [y - i, y + i] {
-                c.surface.fill(R::new(tip, row, 2, 2), &ink, 1);
+                let tip = strip(direction * (8 - i32::from(i)) - i32::from(direction < 0), row, 2, 2);
+                if tip.width > 0 {
+                    c.surface.fill(tip, &ink, 1);
+                }
             }
         }
     }
-    let hit = c.cells(R::new(x, 0, 36, menu), c.rect.y, 2);
+    let hit = c.cells(strip(-18, 0, 37, menu), c.rect.y, 2);
     c.hits.push((hit, RackHit::SwapPanes));
-    x + 44
 }
 
 /// The two segments share a single track. Snap their common edge to one
@@ -738,6 +753,10 @@ impl App {
             let balance = d.outline() && !regions.studio;
             if balance {
                 self.balance_toolbar(&mut c, &d, menu, pane);
+                if self.commander && c.surface.width >= 48 {
+                    let center = if pane == 0 { i32::from(c.surface.width) - 1 } else { -1 };
+                    swap_control(&mut c, &d, menu, center, self.graphical.as_ref().unwrap().swap_hovered);
+                }
             } else {
                 menu_bar(
                     &mut c,
@@ -753,10 +772,11 @@ impl App {
                 let start = if pane == 0 {
                     ["Places", "Filter", "Actions"].iter().map(|s| desk::width(s, FONT, false) + 28).sum::<u16>() + 16
                 } else { PAD };
-                let pane_end = c.sides().1;
-                let mut start = if self.commander {
-                    swap_control(&mut c, &d, menu, start, pane_end)
-                } else { start };
+                let mut start = start;
+                if self.commander && c.sides().1.saturating_sub(start) >= 124 {
+                    swap_control(&mut c, &d, menu, i32::from(start) + 18, self.graphical.as_ref().unwrap().swap_hovered);
+                    start += 44;
+                }
                 let label = if self.layout.studio { "Studio" } else { "Balance" };
                 let width = desk::width("Balance", FONT, false) + 30;
                 let reserved = desk::width("Help", FONT, false) + 24 + 72 + 12;

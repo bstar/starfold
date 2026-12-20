@@ -22,6 +22,7 @@ impl App {
         );
         let last = !self.commander || pane == 1;
         if pane == 0 {
+            let end = if self.commander { end.min(c.surface.width.saturating_sub(26)) } else { end };
             let actions = if self.commander {
                 [
                     ("Copy", RackHit::Transfer(OpKind::Copy)),
@@ -106,7 +107,7 @@ impl App {
         }
 
         if self.commander {
-            x = swap_control(c, d, menu, x, end);
+            x = x.max(26);
         }
         let space = end.saturating_sub(x);
         let switch =
