@@ -81,11 +81,12 @@ impl Senders {
                     result: Err(message),
                 },
                 Job::LoadPlaces(path) => Done::PlacesLoaded {
+                    folders: vec![],
                     path,
                     bookmarks: Err(message.clone()),
                     locations: Err(message),
                 },
-                Job::RefreshPlaces => Done::PlacesRefreshed(Err(message)),
+                Job::RefreshPlaces => Done::PlacesRefreshed(Err(message), vec![]),
                 Job::UnmountPlace { path, .. } => Done::PlaceUnmounted {
                     path,
                     result: Err(message),
@@ -260,11 +261,12 @@ pub enum Done {
         notice: Option<String>,
     },
     PlacesLoaded {
+        folders: Vec<Bookmark>,
         path: PathBuf,
         bookmarks: Result<Vec<Bookmark>, String>,
         locations: Result<Vec<Location>, String>,
     },
-    PlacesRefreshed(Result<Vec<Location>, String>),
+    PlacesRefreshed(Result<Vec<Location>, String>, Vec<Bookmark>),
     PlaceUnmounted {
         path: PathBuf,
         result: Result<Vec<Location>, String>,
@@ -478,12 +480,21 @@ pub fn perform_io(
             generation,
             result: super::recovery::list(mode, undo, cfg.recovery_dir.as_deref()),
         }),
-        Job::LoadPlaces(path) => IoOutcome::Done(Done::PlacesLoaded {
-            bookmarks: places::load_bookmarks(&path),
-            locations: places::discover_locations(),
-            path,
-        }),
-        Job::RefreshPlaces => IoOutcome::Done(Done::PlacesRefreshed(places::discover_locations())),
+        Job::LoadPlaces(_) | Job::RefreshPlaces => {
+            let home = state.read().unwrap_or_else(|e| e.into_inner()).home.clone();
+            let folders = places::user_folders(&home);
+            let locations = places::discover_locations();
+            IoOutcome::Done(if let Job::LoadPlaces(path) = job {
+                Done::PlacesLoaded {
+                    bookmarks: places::load_bookmarks(&path),
+                    folders,
+                    locations,
+                    path,
+                }
+            } else {
+                Done::PlacesRefreshed(locations, folders)
+            })
+        }
         Job::SaveBookmarks {
             path,
             bookmarks,

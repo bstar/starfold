@@ -1004,10 +1004,12 @@ fn switch_stack(state: &mut State, index: usize, preserve_preview: bool) -> Effe
 fn apply_done(state: &mut State, done: Done) -> Effects {
     match done {
         Done::PlacesLoaded {
+            folders,
             path,
             bookmarks,
             locations,
         } => {
+            state.places.folders = folders;
             state.places.loading = false;
             match bookmarks {
                 Ok(bookmarks) => {
@@ -1034,7 +1036,8 @@ fn apply_done(state: &mut State, done: Done) -> Effects {
                 events,
             }
         }
-        Done::PlacesRefreshed(result) => {
+        Done::PlacesRefreshed(result, folders) => {
+            state.places.folders = folders;
             state.places.loading = false;
             let mut events = vec![Event::Places];
             match result {

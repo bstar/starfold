@@ -238,27 +238,27 @@ fn place_items(state: &crate::fold::State) -> Vec<super::places::PlaceItem> {
             LocationKind::Volume => PlaceGroup::Volumes,
             LocationKind::Network => PlaceGroup::Network,
         },
-        name: l.name.clone(),
+        // An unlabeled volume often mounts under its UUID. Keep that path
+        // searchable, but show the drive model in the narrow menu.
+        name: l.info.as_ref()
+            .filter(|info| info.uuid.as_deref() == Some(l.name.as_str()))
+            .and_then(|info| info.label.as_ref().or(info.model.as_ref()))
+            .unwrap_or(&l.name)
+            .clone(),
         path: l.path.clone(),
         unmount_source: l.unmount_source.clone(),
         info: l.info.clone(),
     }));
-    items.extend([
-        PlaceItem {
-            group: PlaceGroup::Standard,
-            name: "Home".into(),
-            path: state.home.clone(),
-            unmount_source: None,
-            info: None,
-        },
-        PlaceItem {
-            group: PlaceGroup::Standard,
-            name: "Root".into(),
-            path: PathBuf::from("/"),
-            unmount_source: None,
-            info: None,
-        },
-    ]);
+    let folder = |name: &str, path: PathBuf| PlaceItem {
+        group: PlaceGroup::Standard,
+        name: name.into(),
+        path,
+        unmount_source: None,
+        info: None,
+    };
+    items.push(folder("Home", state.home.clone()));
+    items.extend(state.places.folders.iter().map(|b| folder(&b.name, b.path.clone())));
+    items.push(folder("Root", PathBuf::from("/")));
     items
 }
 
@@ -958,6 +958,10 @@ impl App {
     fn open_places(&mut self, bookmark: bool) {
         let state = self.core.state();
         let mut places = super::places::Places::new(place_items(&state));
+        #[cfg(feature = "terminal-graphics")]
+        if self.layout.outline && self.graphical.as_ref().is_some_and(|g| g.supports_dropdown()) {
+            places.begin_dropdown();
+        }
         places.select_containing_mount(&self.view.active_dir);
         places.set_status(
             state.places.loading,

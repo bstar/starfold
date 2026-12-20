@@ -151,14 +151,17 @@ impl Places {
         let mount = self
             .items
             .iter()
-            .filter(|item| item.info.is_some() && path.starts_with(&item.path))
-            .max_by_key(|item| item.path.components().count())
-            .map(|item| item.path.clone());
+            .enumerate()
+            .filter(|(_, item)| item.info.is_some() && path.starts_with(&item.path))
+            .max_by_key(|(_, item)| item.path.components().count())
+            .map(|(index, _)| index);
         if let Some(mount) = mount {
+            #[cfg(feature = "terminal-graphics")]
+            self.select_mount_tab(mount);
             if let Some(index) = self
                 .filtered_items()
                 .iter()
-                .position(|&index| self.items[index].path == mount)
+                .position(|&index| index == mount)
             {
                 self.selected = index;
             }
@@ -198,6 +201,10 @@ impl Places {
     }
 
     pub fn render(&mut self, area: Rect, buf: &mut Buffer, theme: &Theme) -> Option<(u16, u16)> {
+        #[cfg(feature = "terminal-graphics")]
+        {
+            self.dropdown = Default::default();
+        }
         render(area, buf, theme, self)
     }
 
@@ -434,6 +441,10 @@ impl Places {
                 self.items.iter().enumerate().filter_map({
                     let query = query.clone();
                     move |(i, item)| {
+                        #[cfg(feature = "terminal-graphics")]
+                        if !self.dropdown.accepts(item) {
+                            return None;
+                        }
                         (item.group == group
                             && (query.is_empty()
                                 || item.name.to_lowercase().contains(&query)
@@ -1184,6 +1195,27 @@ mod tests {
 
     #[cfg(feature = "terminal-graphics")]
     #[test]
+    fn dropdown_tracks_mounts_and_ignores_disconnected_devices() {
+        let mut places = sample();
+        places.begin_dropdown();
+        places.select_containing_mount(std::path::Path::new("/run/media/user/CAMERA/DCIM"));
+        assert_eq!(places.filtered_items(), vec![2]);
+        places.handle(key(KeyCode::Char('z')));
+        assert!(places.filtered_items().is_empty());
+        places.handle(key(KeyCode::BackTab));
+        assert_eq!(places.selected_item().unwrap().name, "Home");
+        places.handle(key(KeyCode::Tab));
+        let mut items = places.items.clone();
+        items[2].info.as_mut().unwrap().transport = Some("nvme".into());
+        places.set_items(items);
+        assert_eq!(places.handle(key(KeyCode::Enter)), PlaceAction::Consumed);
+        places.handle(key(KeyCode::Right));
+        places.handle(key(KeyCode::Right));
+        assert!(places.filtered_items().contains(&2));
+    }
+
+    #[cfg(feature = "terminal-graphics")]
+    #[test]
     fn dropdown_keeps_click_identity_and_requires_confirmation_after_refresh() {
         use starcore::terminal_graphics::protocol::{Component, Scene, Viewport};
         let draw = |places: &mut Places| {
@@ -1200,6 +1232,17 @@ mod tests {
         };
         let mut places = sample();
         draw(&mut places);
+        assert_eq!(places.selected_item().unwrap().name, "Home");
+        places.handle(key(KeyCode::Tab));
+        draw(&mut places);
+        assert_eq!(places.filtered_items(), vec![2]);
+        places.handle(key(KeyCode::Right));
+        places.handle(key(KeyCode::Right));
+        assert_eq!(places.filtered_items(), vec![3, 4]);
+        draw(&mut places);
+        places.dropdown_pointer("down", 0, 240, 67);
+        draw(&mut places);
+        assert_eq!(places.filtered_items(), vec![0, 1]);
         let mut changed = places.items.clone();
         changed.swap(0, 1);
         places.set_items(changed);

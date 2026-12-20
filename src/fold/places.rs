@@ -47,6 +47,7 @@ pub struct LocationInfo {
 
 #[derive(Debug, Clone, Default)]
 pub struct PlacesState {
+    pub folders: Vec<Bookmark>,
     pub bookmarks: Vec<Bookmark>,
     pub locations: Vec<Location>,
     pub loading: bool,
@@ -74,6 +75,57 @@ impl PlacesState {
 struct BookmarksFile {
     #[serde(default)]
     bookmark: Vec<Bookmark>,
+}
+
+// Resolve shortcuts only on the IO worker. Never source user-dirs.dirs as shell code.
+pub(crate) fn user_folders(home: &Path) -> Vec<Bookmark> {
+    let config = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .filter(|p| {
+            p.is_absolute() && std::env::var_os("HOME").as_deref() == Some(home.as_os_str())
+        })
+        .unwrap_or_else(|| home.join(".config"));
+    let dirs = std::fs::read_to_string(config.join("user-dirs.dirs")).unwrap_or_default();
+    let mut folders = Vec::new();
+    for (key, name) in [
+        ("DESKTOP", "Desktop"),
+        ("DOCUMENTS", "Documents"),
+        ("DOWNLOAD", "Downloads"),
+        ("MUSIC", "Music"),
+        ("PICTURES", "Pictures"),
+        (
+            "VIDEOS",
+            if cfg!(target_os = "macos") {
+                "Movies"
+            } else {
+                "Videos"
+            },
+        ),
+    ] {
+        let prefix = format!("XDG_{key}_DIR=\"");
+        let path = dirs
+            .lines()
+            .find_map(|line| {
+                let value = line.trim().strip_prefix(&prefix)?.strip_suffix('"')?;
+                user_dir_path(home, value)
+            })
+            .unwrap_or_else(|| home.join(name));
+        if path.is_dir() && !folders.iter().any(|b: &Bookmark| b.path == path) {
+            folders.push(Bookmark {
+                name: name.into(),
+                path,
+            });
+        }
+    }
+    folders
+}
+
+fn user_dir_path(home: &Path, value: &str) -> Option<PathBuf> {
+    let path = value
+        .strip_prefix("$HOME/")
+        .map(|suffix| home.join(suffix.trim_start_matches('/')))
+        .unwrap_or_else(|| PathBuf::from(value));
+    (path.is_absolute() && path != home).then_some(path)
 }
 
 pub fn load_bookmarks(path: &Path) -> Result<Vec<Bookmark>, String> {
@@ -667,6 +719,27 @@ mod tests {
     }
 
     #[test]
+    fn shortcuts_follow_user_dirs_and_skip_missing_folders() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        for name in [".config", "Desktop", "My files"] {
+            std::fs::create_dir(home.join(name)).unwrap();
+        }
+        std::fs::write(
+            home.join(".config/user-dirs.dirs"),
+            r#"XDG_DESKTOP_DIR="$HOME/"
+XDG_DOCUMENTS_DIR="$HOME/My files"
+XDG_DOWNLOAD_DIR="relative"
+"#,
+        )
+        .unwrap();
+        let folders = user_folders(home);
+        assert_eq!(folders.len(), 2);
+        assert_eq!(folders[0].path, home.join("Desktop"));
+        assert_eq!(folders[1].path, home.join("My files"));
+    }
+
+    #[test]
     fn bookmarks_round_trip_and_bad_file_is_preserved() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("bookmarks.toml");
@@ -834,6 +907,7 @@ mod tests {
         apply(
             &mut state,
             Change::Done(Done::PlacesLoaded {
+                folders: vec![],
                 path: dir.path().join("bookmarks.toml"),
                 bookmarks: Err("bad bookmarks".into()),
                 locations: Err("mount error".into()),
@@ -841,13 +915,14 @@ mod tests {
         );
         apply(
             &mut state,
-            Change::Done(Done::PlacesRefreshed(Ok(Vec::new()))),
+            Change::Done(Done::PlacesRefreshed(Ok(Vec::new()), vec![])),
         );
         assert_eq!(state.places.error.as_deref(), Some("bad bookmarks"));
 
         apply(
             &mut state,
             Change::Done(Done::PlacesLoaded {
+                folders: vec![],
                 path: dir.path().join("bookmarks.toml"),
                 bookmarks: Ok(Vec::new()),
                 locations: Err("mount error".into()),
@@ -855,7 +930,7 @@ mod tests {
         );
         apply(
             &mut state,
-            Change::Done(Done::PlacesRefreshed(Ok(Vec::new()))),
+            Change::Done(Done::PlacesRefreshed(Ok(Vec::new()), vec![])),
         );
         assert!(state.places.error.is_none());
 
@@ -869,7 +944,7 @@ mod tests {
         );
         apply(
             &mut state,
-            Change::Done(Done::PlacesRefreshed(Ok(Vec::new()))),
+            Change::Done(Done::PlacesRefreshed(Ok(Vec::new()), vec![])),
         );
         assert_eq!(state.places.error.as_deref(), Some("save error"));
     }
@@ -898,6 +973,7 @@ mod tests {
         apply(
             &mut state,
             Change::Done(Done::PlacesLoaded {
+                folders: vec![],
                 path: path.clone(),
                 bookmarks: result,
                 locations: Ok(Vec::new()),
@@ -940,6 +1016,7 @@ mod tests {
         apply(
             &mut state,
             Change::Done(Done::PlacesLoaded {
+                folders: vec![],
                 path: file.clone(),
                 bookmarks: Ok(Vec::new()),
                 locations: Ok(Vec::new()),
@@ -1003,6 +1080,7 @@ mod tests {
         apply(
             &mut failed_state,
             Change::Done(Done::PlacesLoaded {
+                folders: vec![],
                 path: obstruction.join("bookmarks.toml"),
                 bookmarks: Ok(Vec::new()),
                 locations: Ok(Vec::new()),
@@ -1021,6 +1099,13 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     proptest! {
+        #[test]
+        fn user_directories_are_absolute_or_ignored(value in ".*") {
+            if let Some(path) = user_dir_path(Path::new("/home/test"), &value) {
+                assert!(path.is_absolute() && path != Path::new("/home/test"));
+            }
+        }
+
         #[test]
         fn mount_parser_never_panics(input in proptest::collection::vec(any::<u8>(), 0..512)) {
             let _ = parse_linux_mount(&input);

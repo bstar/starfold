@@ -13,6 +13,7 @@ use starcore::terminal_graphics::{
 
 #[derive(Debug, Clone, Hash)]
 enum Hit {
+    Tab(Tab),
     Item {
         group: PlaceGroup,
         path: PathBuf,
@@ -25,14 +26,84 @@ enum Hit {
 
 #[derive(Debug, Default)]
 pub(crate) struct Dropdown {
+    tab: Option<Tab>,
     hits: Vec<(R, Hit)>,
     bounds: Option<R>,
     more: Option<(PlaceGroup, PathBuf)>,
     command: usize,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Tab {
+    Folders,
+    Usb,
+    Bookmarks,
+    Other,
+}
+
+impl Tab {
+    const ALL: [Self; 4] = [Self::Folders, Self::Usb, Self::Bookmarks, Self::Other];
+
+    fn of(item: &PlaceItem) -> Self {
+        match item.group {
+            PlaceGroup::Standard => Self::Folders,
+            PlaceGroup::Bookmarks => Self::Bookmarks,
+            PlaceGroup::Devices | PlaceGroup::Volumes
+                if item
+                    .info
+                    .as_ref()
+                    .and_then(|info| info.transport.as_deref())
+                    .is_some_and(|t| t.eq_ignore_ascii_case("usb")) =>
+            {
+                Self::Usb
+            }
+            _ => Self::Other,
+        }
+    }
+}
+
+impl Dropdown {
+    pub(super) fn accepts(&self, item: &PlaceItem) -> bool {
+        self.tab.is_none_or(|t| t == Tab::of(item))
+    }
+}
+
 impl Places {
+    pub(crate) fn begin_dropdown(&mut self) {
+        self.switch_tab(Tab::Folders);
+    }
+
+    pub(super) fn select_mount_tab(&mut self, index: usize) {
+        if self.dropdown.tab.is_some() {
+            self.switch_tab(Tab::of(&self.items[index]));
+        }
+    }
+
+    fn switch_tab(&mut self, tab: Tab) {
+        if self.dropdown.tab != Some(tab) {
+            self.dropdown.tab = Some(tab);
+            self.search = TextInput::single();
+            self.notice = None;
+            self.selected = 0;
+            self.scroll = 0;
+        }
+    }
+
     pub(super) fn dropdown_key(&mut self, key: KeyEvent) -> Option<PlaceAction> {
+        if self.dropdown.more.is_none() && matches!(self.mode, Mode::Browse) {
+            let tab = self.dropdown.tab?;
+            let empty = self.search.text().is_empty();
+            let back = match key.code {
+                KeyCode::Tab => key.modifiers.contains(KeyModifiers::SHIFT),
+                KeyCode::BackTab => true,
+                KeyCode::Left | KeyCode::Right if empty => key.code == KeyCode::Left,
+                _ => return None,
+            };
+            let n = Tab::ALL.len();
+            let index = Tab::ALL.iter().position(|t| *t == tab)?;
+            self.switch_tab(Tab::ALL[(index + if back { n - 1 } else { 1 }) % n]);
+            return Some(PlaceAction::Consumed);
+        }
         self.dropdown.more.as_ref()?;
         let commands: Vec<_> = self
             .dropdown
@@ -100,6 +171,10 @@ impl Places {
             .map(|(_, hit)| hit.clone());
         let press = action == "down";
         let result = match item {
+            Some(Hit::Tab(tab)) if press && button == 0 => {
+                self.switch_tab(tab);
+                PlaceAction::Consumed
+            }
             Some(Hit::Item { group, path, more }) => {
                 let Some(index) = self
                     .filtered_items()
@@ -161,7 +236,13 @@ impl Places {
             return;
         }
         let step = 32.min(room / 5);
-        let rows = self.rows();
+        if self.dropdown.tab.is_none() {
+            self.switch_tab(Tab::Folders);
+        }
+        let mut rows = self.rows();
+        if self.dropdown.tab != Some(Tab::Other) {
+            rows.retain(|r| matches!(r, Row::Item(_)));
+        }
         let mut commands = Vec::new();
         if let Some((group, path)) = &self.dropdown.more {
             if let Some(item) = self
@@ -189,12 +270,12 @@ impl Places {
         } else {
             rows.len()
                 .max(1)
-                .min(usize::from((room / step).saturating_sub(3).min(16)))
+                .min(usize::from((room / step).saturating_sub(4).min(16)))
         };
         let details =
             matches!(self.mode, Mode::Details).then(|| detail_lines(self.selected_item()));
         let h = match &self.mode {
-            Mode::Browse => (visible as u16 + if more { 1 } else { 3 }) * step,
+            Mode::Browse => (visible as u16 + if more { 1 } else { 4 }) * step,
             Mode::Details => (details.as_ref().unwrap().len() as u16 * 24 + 2 * step).min(room),
             _ => 4 * step,
         };
@@ -287,12 +368,8 @@ impl Places {
             (r.x, r.y, r.width, r.height, hit).hash(&mut hasher);
         }
         scene.interaction = hasher.finish();
-        self.dropdown = Dropdown {
-            bounds: Some(target),
-            hits,
-            more: self.dropdown.more.take(),
-            command: self.dropdown.command,
-        };
+        self.dropdown.bounds = Some(target);
+        self.dropdown.hits = hits;
         let rect = Rect::new(0, 0, columns.min(w), screen_rows.min(h.div_ceil(step))).into();
         let mut p = Placement::new(rect, target);
         p.overlay = Some(vec![]);
@@ -394,7 +471,39 @@ impl Places {
             search.insert(self.search.cursor(), '│');
         }
         let query = search.as_str();
-        let cy = step / 2;
+        let count = self.items.iter().filter(|i| Tab::of(i) == Tab::Usb).count();
+        for (i, tab) in Tab::ALL.into_iter().enumerate() {
+            let label = match tab {
+                Tab::Folders => "Folders".to_owned(),
+                Tab::Usb if w >= 300 => format!("USB  {count}"),
+                Tab::Usb => "USB".into(),
+                Tab::Bookmarks if w < 230 => "Saved".into(),
+                Tab::Bookmarks => "Bookmarks".into(),
+                Tab::Other => "Other".into(),
+            };
+            let left = w * [0, 25, 45, 78][i] / 100;
+            let right = w * [25, 45, 78, 100][i] / 100;
+            let r = R::new(left, 0, right - left, step);
+            let active = self.dropdown.tab == Some(tab);
+            desk::label_centered(
+                s,
+                r,
+                label,
+                if active { d.title } else { d.dim },
+                if w < 230 { 10 } else { SMALL },
+                active,
+            );
+            if active {
+                s.fill(
+                    R::new(left + 6, step - 3, right - left - 12, 2),
+                    &hex(d.title),
+                    1,
+                );
+            }
+            hits.push((r, Hit::Tab(tab)));
+        }
+        s.fill(R::new(1, 2 * step - 1, w - 2, 1), &hex(d.shadow), 0);
+        let cy = step + step / 2;
         s.fill(R::new(15, cy - 6, 10, 10), &hex(d.dim), 5);
         s.fill(R::new(16, cy - 5, 8, 8), &hex(d.face), 4);
         for j in 0..4 {
@@ -402,7 +511,7 @@ impl Places {
         }
         desk::label(
             s,
-            R::new(38, 0, w - 112, step),
+            R::new(38, step, w - 112, step),
             if query.is_empty() {
                 "Find a place"
             } else {
@@ -414,7 +523,7 @@ impl Places {
         );
         desk::label_right(
             s,
-            R::new(w - 76, 0, 62, step),
+            R::new(w - 76, step, 62, step),
             if self.loading {
                 "Scanning…"
             } else {
@@ -424,19 +533,25 @@ impl Places {
             SMALL,
             false,
         );
-        hits.push((R::new(w - 78, 0, 78, step), Hit::Key(KeyCode::F(5))));
+        hits.push((R::new(w - 78, step, 78, step), Hit::Key(KeyCode::F(5))));
         if rows.is_empty() {
             desk::label(
                 s,
-                R::new(16, step, w - 32, step),
-                "No matching places",
+                R::new(16, 2 * step, w - 32, step),
+                match self.dropdown.tab {
+                    _ if !query.is_empty() => "No matching places",
+                    _ if self.loading => "Scanning…",
+                    Some(Tab::Usb) => "No USB drives mounted",
+                    Some(Tab::Bookmarks) => "No bookmarks yet",
+                    _ => "No other locations",
+                },
                 d.dim,
                 FONT,
                 false,
             );
         }
         for (n, row) in rows.iter().skip(self.scroll).take(visible).enumerate() {
-            let top = (n as u16 + 1) * step;
+            let top = (n as u16 + 2) * step;
             match *row {
                 Row::Heading(group) => {
                     desk::label(
@@ -460,7 +575,7 @@ impl Places {
                         s.fill(R::new(5, top + 1, w - 10, step - 2), &hex(face), 4);
                         s.fill(R::new(5, top + 6, 3, step - 12), &hex(d.title), 1);
                     }
-                    let mid = top + cy;
+                    let mid = top + step / 2;
                     if matches!(item.group, PlaceGroup::Bookmarks | PlaceGroup::Standard) {
                         d.folder(s, 15, mid - 7);
                     } else {
@@ -523,11 +638,11 @@ impl Places {
         }
         let foot = h - 2 * step;
         if rows.len() > visible {
-            let travel = usize::from(foot - step);
+            let travel = usize::from(foot - 2 * step);
             let thumb = (travel * visible / rows.len()).max(8);
             let offset = (travel - thumb) * self.scroll / (rows.len() - visible);
             s.fill(
-                R::new(w - 5, step + offset as u16, 3, thumb as u16),
+                R::new(w - 5, 2 * step + offset as u16, 3, thumb as u16),
                 &hex(d.shadow.mix(d.dim, 0.4)),
                 1,
             );
