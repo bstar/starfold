@@ -1563,20 +1563,18 @@ impl App {
         let seated = tall >= 18 && x + 160 + BADGE + 3 <= edge;
         let mut end = if seated { badge.x } else { edge };
         if seated {
-            if d.outline() {
-                // Separate passive status from the clickable footer controls.
-                // Leave the footer face visible around CORE's own label.
-                let divider = R::new(badge.x, y + (tall - 14) / 2, 1, 14);
-                c.surface.fill(divider, &rack::hex(d.shadow), 0);
+            // A compact slot asks CORE for unboxed text using the live backend.
+            let (offset, width) = if d.outline() {
                 end = badge.x.saturating_sub(SPACE);
+                (BADGE - 36, 36)
             } else {
                 d.sink(&mut c.surface, badge, BADGE_FILL);
-            }
-            // CORE right-aligns the dot and label inside a 52 px slot.
+                (11, 52)
+            };
             scene.indicator = Some(R::new(
-                c.target.x + badge.x + 11,
+                c.target.x + badge.x + offset,
                 c.target.y + badge.y,
-                52,
+                width,
                 badge.height,
             ));
         }
