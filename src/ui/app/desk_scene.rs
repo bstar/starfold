@@ -1500,7 +1500,7 @@ impl App {
             .fill(R::new(0, 0, width, 1), &rack::hex(d.light), 0);
         let balance = d.outline() && !regions.studio;
         let offset = if balance && area.height == 4 && height >= 48 {
-            let h = height - 31;
+            let h = 39.min(height - 12);
             for i in 0..3 {
                 c.surface.fill(R::new(17, h/2-4+i*4, 14-i*3, 1), &rack::hex(d.mint()), 0);
             }

@@ -6,10 +6,13 @@ use starcore::terminal_graphics::{
 };
 #[path = "rack_scene.rs"]
 mod rack_scene;
+#[path = "rail.rs"]
+mod rail;
 use rack_scene::RackHit;
 
 #[derive(Default)]
 pub(super) struct State {
+    rail: rail::Rail,
     /// How long a disposable session may run with no window before it ends,
     /// and since when it has had none. Only unnamed launches are disposable:
     /// no other window can attach to them, so once theirs is gone for longer
@@ -152,6 +155,7 @@ fn pixel_placements(
     v: Viewport,
     desk: bool,
     outline: bool,
+    bottom_inset: u16,
 ) -> Vec<starcore::terminal_graphics::placement::Placement> {
     use starcore::native_surface::{Metrics, PixelRect as R};
     use starcore::terminal_graphics::placement::{self, Placement};
@@ -165,6 +169,7 @@ fn pixel_placements(
     } else {
         (metrics.inset, metrics.gap, 164, 28)
     };
+    let status = if outline || !desk { 40 - bottom_inset } else { status };
     // Kitty owns the space outside the terminal grid. Use the full app
     // background, keeping padding inside panels rather than around the frame.
     let sidebar_width = if regions.workspace_sidebar { sidebar } else { 0 };
@@ -205,7 +210,7 @@ fn pixel_placements(
         .iter()
         .map(|r| {
             if *r == regions.status {
-                if r.height == 4 { 70 } else { status }
+                if r.height == 4 { 39 + status } else { status }
             } else if Some(*r) == regions.tabs {
                 // Comfortable label/control height without an extra outer top margin.
                 if r.height >= 5 {
@@ -639,7 +644,7 @@ impl App {
         }
         let regions = self.layout.last.as_ref()?;
         let viewport = state.viewport?;
-        let placements = pixel_placements(regions, self.commander, viewport, self.theme.desktop_chrome(), self.layout.outline);
+        let placements = pixel_placements(regions, self.commander, viewport, self.theme.desktop_chrome(), self.layout.outline, self.graphical.as_ref().unwrap().rail.inset);
         let p = placements
             .iter()
             .find(|p| p.source == regions.rect_of(ModuleId::Preview).into())?;
@@ -1046,7 +1051,7 @@ impl App {
         if content.width == 0 || content.height == 0 {
             return;
         }
-        let placements = pixel_placements(regions, self.commander, viewport, self.theme.desktop_chrome(), self.layout.outline);
+        let placements = pixel_placements(regions, self.commander, viewport, self.theme.desktop_chrome(), self.layout.outline, self.graphical.as_ref().unwrap().rail.inset);
         let Some(p) = placements.iter().find(|p| p.source == outer.into()) else {
             return;
         };
@@ -1717,7 +1722,7 @@ impl App {
         };
         if pixels {
             scene.background = hex(starcore::theme::Resolve::core(&self.theme).bg);
-            scene.placements = pixel_placements(&regions, self.commander, viewport, self.theme.desktop_chrome(), self.layout.outline);
+            scene.placements = pixel_placements(&regions, self.commander, viewport, self.theme.desktop_chrome(), self.layout.outline, self.graphical.as_ref().unwrap().rail.inset);
         }
         let _rack = panels::stack::rack_scope(
             pixels && layout::rack_browser(&regions),
@@ -3039,6 +3044,10 @@ impl Controller for App {
         );
         App::tick(self);
         self.tick_video();
+        let state = self.graphical.as_mut().unwrap();
+        if state.viewport.is_some_and(|v| state.rail.poll(v)) {
+            self.repaint = true;
+        }
         let phase = self
             .movie_loading_stage()
             .map(|_| (self.animation_started.elapsed().as_millis() / 120) as usize);
@@ -6910,7 +6919,7 @@ mod tests {
                         _ => None,
                     })
                     .unwrap();
-                assert_eq!(footer_surface.height, 28);
+                assert_eq!(footer_surface.height, 40);
                 assert_eq!(footer_surface.background, hex(app.theme.rack.title));
                 assert!(footer_surface.nodes.iter().all(|node| match node {
                     starcore::native_surface::Primitive::Text { size, mono, .. } =>
@@ -7609,7 +7618,7 @@ mod tests {
                 let stack = regions.rect_of(ModuleId::Stack);
                 for height in [500, 799, 1000, 1368, 1601] {
                     let v = Viewport { height, rows: (height / 20) as u16, ..viewport };
-                    let placements = pixel_placements(regions, app.commander, v, true, true);
+                    let placements = pixel_placements(regions, app.commander, v, true, true, 0);
                     let tab = placements.iter().find(|p| p.source == tabs.into()).unwrap().target;
                     let files = placements.iter().find(|p| p.source.y == stack.y).unwrap().target;
                     assert_eq!(tab.y + tab.height + 1, files.y);
