@@ -25,7 +25,7 @@ resolver = "2"
 
 [workspace.dependencies]
 # One release pin for the application and every preview helper.
-starcore = { git = "https://github.com/bstar/starcore", rev = "7980a09e39bb1bcac51371b422d64c0c1bbc9f60", version = "0.27", default-features = false }
+starcore = { git = "https://github.com/bstar/starcore", rev = "e21a6711088fce44ab3145bf466f7ef3fad33b81", version = "0.28", default-features = false }
 
 [dependencies]
 starfold-archive = { version = "0.1", path = "extensions/archive" }
