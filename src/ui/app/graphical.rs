@@ -24,6 +24,7 @@ pub(super) struct State {
     pub(super) cell_mode: bool,
     pub(super) presentation_switch: bool,
     pub(super) animated_images: bool,
+    list_pages: bool,
     pub(super) surface_mode: bool,
     pub(super) skin_mode: bool,
     padded_chrome: bool,
@@ -1742,6 +1743,12 @@ impl App {
             pane.key.hash(&mut targets);
         }
         self.core.state().tabs.active().id.hash(&mut targets);
+        // Invalidate old pointer targets after a refresh even if a different
+        // file takes the exact same name and position. Do not hash or send paths.
+        self.view.rows.listing_revision.hash(&mut targets);
+        for pane in &self.panes {
+            pane.rows.listing_revision.hash(&mut targets);
+        }
         let mut scroll_targets = targets.clone();
         self.audio_path.hash(&mut scroll_targets);
         self.audio_here().hash(&mut scroll_targets);
@@ -2793,6 +2800,11 @@ impl App {
             }
             scene.scroll_interaction = Some(scroll_targets.finish());
         }
+        if scene.scroll_interaction.is_none() || state.video_picker.is_some() || dropdown
+            || scene.placements.iter().any(|p| p.overlay.is_some())
+        {
+            scene.list_page = None;
+        }
         if pixels && state.authorization.is_none() {
             scene
                 .components
@@ -3001,6 +3013,7 @@ impl Controller for App {
             state.image_source = None;
         }
         state.animated_images = capabilities.animated_images;
+        state.list_pages = capabilities.list_page_v1;
         self.graphical.as_mut().unwrap().surface_mode = capabilities.native_surfaces;
         self.graphical.as_mut().unwrap().skin_mode =
             capabilities.native_surfaces && capabilities.native_skins;
@@ -9444,6 +9457,75 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn playtronics_list_pages_are_opt_in_bounded_and_follow_the_active_pane() {
+        let (mut cfg, core, fake) = synthetic_listing(512);
+        cfg.ui.theme = "playtronics".into();
+        let mut app = App::new(core, cfg, fake.home().join("config.toml"), None, Graphics::disabled());
+        app.enable_graphical();
+        app.graphical.as_mut().unwrap().pixel_layout = true;
+        let viewport = Viewport { columns: 150, rows: 43, width: 1500, height: 860, generation: 1 };
+        assert!(Controller::scene(&mut app, viewport).list_page.is_none());
+        app.graphical.as_mut().unwrap().list_pages = true;
+        let initial = Controller::scene(&mut app, viewport);
+        let first = initial.list_page.unwrap();
+        assert!(first.valid(viewport) && first.atlas.is_some());
+        assert!(first.count > first.bounds.height / first.row_height);
+        assert_eq!(first.wheel_cursor, 0);
+        app.core.send(Command::CursorBy(1));
+        app.refresh();
+        let second = Controller::scene(&mut app, viewport).list_page.unwrap();
+        assert_eq!(first.listing, second.listing);
+        assert_eq!(first.atlas, second.atlas);
+        assert_eq!(second.cursor, 1);
+        app.core.send(Command::SetSort(SortOrder { reverse: true, ..SortOrder::default() }));
+        app.refresh();
+        let sorted = Controller::scene(&mut app, viewport).list_page.unwrap();
+        assert_ne!(sorted.listing, first.listing);
+        app.core.send(Command::SetFilter("file-00001".into()));
+        app.refresh();
+        let filtered = Controller::scene(&mut app, viewport).list_page.unwrap();
+        assert_ne!(filtered.listing, sorted.listing);
+        app.core.send(Command::ClearFilter);
+        app.core.send(Command::ToggleView);
+        app.refresh();
+        let left = Controller::scene(&mut app, viewport).list_page.unwrap();
+        assert_eq!(left.wheel_cursor, 3);
+        app.core.send(Command::FocusPane(1));
+        app.refresh();
+        let right = Controller::scene(&mut app, viewport).list_page.unwrap();
+        assert!(right.bounds.x > left.bounds.x);
+        assert_ne!(left.listing, right.listing);
+    }
+
+    #[test]
+    fn replacing_an_identically_named_file_invalidates_presented_clicks() {
+        use starcore::terminal_graphics::protocol::Admission;
+        let (mut cfg, core, fake) = synthetic_listing(100);
+        cfg.ui.theme = "playtronics".into();
+        let mut app = App::new(core, cfg, fake.home().join("config.toml"), None, Graphics::disabled());
+        app.enable_graphical();
+        app.graphical.as_mut().unwrap().pixel_layout = true;
+        app.graphical.as_mut().unwrap().list_pages = true;
+        let viewport = Viewport { columns: 150, rows: 43, width: 1500, height: 860, generation: 1 };
+        let old = Controller::scene(&mut app, viewport);
+        let mut admission = Admission::default();
+        admission.target(old.revision, 1, old.interaction);
+        {
+            let mut state = fake.state_mut();
+            let listing = state.listings.get_mut(fake.home()).unwrap();
+            *listing = Arc::new((**listing).clone());
+            state.version += 1;
+        }
+        app.refresh();
+        let new = Controller::scene(&mut app, viewport);
+        assert_ne!(old.interaction, new.interaction);
+        assert_ne!(old.list_page.unwrap().listing, new.list_page.as_ref().unwrap().listing);
+        let click = Input::Pointer { action: "down".into(), button: 0, x: 5, y: 8,
+            pixel: Some([50, 195]), modifiers: 0 };
+        assert!(!admission.admit(1, old.revision, 1, &new, &click));
     }
 
     #[test]

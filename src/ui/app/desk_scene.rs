@@ -1224,26 +1224,25 @@ impl App {
                     desk::label(&mut c.surface, text_rect, text, ink, if balance { SMALL } else { FONT }, false);
                 }
             }
-            for (index, row) in view.rows.visible(view.scroll, list.height) {
-                let (y, h) = c.band(list.y + (index - view.scroll) as u16);
-                let selected = view.focused && index == view.cursor;
+            let draw_row = |surface: &mut Surface, row: &panels::stack::Row, y: u16, h: u16,
+                            selected: bool, inactive_cursor: bool| {
                 let marked = row.mark == Mark::Marked;
                 let (ink, meta) = if selected {
-                    c.surface
+                    surface
                         .fill(R::new(x0, y, available, h), &rack::hex(d.select), 0);
                     if balance {
-                        c.surface.fill(R::new(0, y, available, h), &rack::hex(d.list.mix(d.title, 0.12)), 0);
-                        c.surface.fill(R::new(0, y, 3, h), &rack::hex(d.title), 0);
+                        surface.fill(R::new(0, y, available, h), &rack::hex(d.list.mix(d.title, 0.12)), 0);
+                        surface.fill(R::new(0, y, 3, h), &rack::hex(d.title), 0);
                     } else {
-                        d.focus(&mut c.surface, R::new(x0, y, available, h));
+                        d.focus(surface, R::new(x0, y, available, h));
                     }
                     (d.select_ink, if d.outline() { d.dim } else { d.select_ink })
                 } else {
-                    if balance && index == view.cursor {
-                        c.surface.fill(R::new(x0, y, available, h), &rack::hex(d.list.mix(d.ink, 0.08)), 0);
+                    if balance && inactive_cursor {
+                        surface.fill(R::new(x0, y, available, h), &rack::hex(d.list.mix(d.ink, 0.08)), 0);
                     }
                     if marked {
-                        c.surface.fill(
+                        surface.fill(
                             R::new(x0, y, available, h),
                             &rack::hex(d.list.mix(d.title, 0.18)),
                             0,
@@ -1252,7 +1251,7 @@ impl App {
                     (d.ink, d.dim)
                 };
                 if d.outline() && marked && h >= 6 {
-                    c.surface.fill(R::new(x0 + 4, y + (h - 5) / 2, 5, 5), &rack::hex(d.mint()), 1);
+                    surface.fill(R::new(x0 + 4, y + (h - 5) / 2, 5, 5), &rack::hex(d.mint()), 1);
                 }
                 let mut type_ink = meta;
                 if balance && row.kind == Kind::Dir {
@@ -1261,15 +1260,15 @@ impl App {
                 if h >= 14 {
                     let icon_y = y + (h - 14) / 2;
                     if row.kind == Kind::Dir {
-                        d.folder(&mut c.surface, x0 + pad, icon_y);
+                        d.folder(surface, x0 + pad, icon_y);
                     } else if balance {
-                        type_ink = d.file_icon(&mut c.surface, x0 + pad, icon_y, &row.name);
+                        type_ink = d.file_icon(surface, x0 + pad, icon_y, &row.name);
                     } else {
-                        d.document(&mut c.surface, x0 + pad, icon_y);
+                        d.document(surface, x0 + pad, icon_y);
                     }
                 }
                 desk::label(
-                    &mut c.surface,
+                    surface,
                     R::new(x0 + pad + 24, y, name_width.saturating_sub(pad + 30), h),
                     row.name.trim_end_matches('/'),
                     ink,
@@ -1278,7 +1277,7 @@ impl App {
                 );
                 if size_width > 0 {
                     desk::label_right(
-                        &mut c.surface,
+                        surface,
                         R::new(size_x + PAD, y, size_width - PAD * 2, h),
                         row.size.as_str(),
                         meta,
@@ -1288,7 +1287,7 @@ impl App {
                 }
                 if time_width > 0 {
                     desk::label(
-                        &mut c.surface,
+                        surface,
                         R::new(time_x + PAD, y, time_width - PAD - 4, h),
                         row.time.as_str(),
                         meta,
@@ -1298,13 +1297,62 @@ impl App {
                 }
                 if kind_width > 0 {
                     desk::label(
-                        &mut c.surface,
+                        surface,
                         R::new(kind_x + PAD, y, kind_width - PAD - 4, h),
                         if balance { row.ext.to_ascii_uppercase() } else { row.ext.clone() },
                         type_ink,
                         if balance { 10 } else { FONT },
                         false,
                     );
+                }
+            };
+            for (index, row) in view.rows.visible(view.scroll, list.height) {
+                let (y, h) = c.band(list.y + (index - view.scroll) as u16);
+                draw_row(&mut c.surface, row, y, h, view.focused && index == view.cursor,
+                    !view.focused && index == view.cursor);
+            }
+
+            // Only expose the focused directory, with the same typography,
+            // icons and mark styling as the controller's normal composition.
+            if balance && view.focused && self.layout.focus() == ModuleId::Stack
+                && self.graphical.as_ref().is_some_and(|g| g.list_pages)
+                && !self.view.search_active && !view.loading && view.error.is_none()
+                && !self.dnd.drag_active && self.places.is_none() && self.editor.is_none()
+                && view.rows.len() >= usize::from(list.height)
+            {
+                let (y, h) = c.band(list.y);
+                let listing = if self.commander {
+                    self.panes[pane].rows.listing_revision
+                } else {
+                    self.view.rows.listing_revision
+                };
+                // Anchor the atlas to groups of rows so a key repeat can reuse
+                // one texture. Limit the page on both axes before drawing it.
+                let first = (view.scroll / 4 * 4).saturating_sub(3).max(view.rows.first);
+                let end = (view.scroll / 4 * 4 + usize::from(list.height) + 7)
+                    .min(view.rows.first + view.rows.cached.len());
+                let count = end.saturating_sub(first);
+                let bounds = R::new(c.target.x, c.target.y + y, available, h.saturating_mul(list.height));
+                let mut page = starcore::terminal_graphics::protocol::ListPage {
+                    listing, through: 0, first: first as u32, count: count as u16,
+                    total: view.rows.len() as u32, top: view.scroll as u32, cursor: view.cursor as u32,
+                    bounds, row_height: h, wheel_cursor: if self.commander { 3 } else { 0 }, atlas: None,
+                };
+                if count <= 128 && listing != 0 && page.valid(scene.viewport)
+                    && (list.y..list.bottom()).all(|line| c.band(line).1 == h)
+                {
+                    let mut atlas = Surface::new(available, h * 2 * page.count, rack::hex(d.list))
+                        .with_bundled_ui_text();
+                    for (offset, row) in view.rows.cached[first-view.rows.first..end-view.rows.first].iter().enumerate() {
+                        let band = offset as u16 * 2 * h;
+                        draw_row(&mut atlas, row, band, h, false, false);
+                        draw_row(&mut atlas, row, band + h, h, true, false);
+                    }
+                    desk::keep_type_size(&mut atlas);
+                    if atlas.validate().is_ok() {
+                        page.atlas = Some(atlas);
+                        scene.list_page = Some(Box::new(page));
+                    }
                 }
             }
             if balance && body.height >= 6 {

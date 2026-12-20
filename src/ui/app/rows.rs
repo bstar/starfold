@@ -14,6 +14,8 @@ struct Stamp {
 
 #[derive(Debug, Default)]
 pub struct Snapshot {
+    /// Changes on replacement or reorder, even when the same labels remain visible.
+    pub(super) listing_revision: u64,
     stamp: Option<Stamp>,
     first: usize,
     pub(super) cached: Vec<Row>,
@@ -117,6 +119,11 @@ impl Snapshot {
             .stamp
             .as_ref()
             .filter(|s| Arc::ptr_eq(&s.listing, listing) && Arc::ptr_eq(&s.order, &frame.rows));
+        if same.is_none() {
+            use std::sync::atomic::{AtomicU64, Ordering};
+            static NEXT: AtomicU64 = AtomicU64::new(1);
+            self.listing_revision = NEXT.fetch_add(1, Ordering::Relaxed);
+        }
         self.marked = if selection.is_empty() {
             0
         } else if let Some(count) = same.and_then(|s| self.reuse_count(s, selection)) {
