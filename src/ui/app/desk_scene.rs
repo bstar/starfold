@@ -1217,12 +1217,16 @@ impl App {
                 if d.outline() && marked && h >= 6 {
                     c.surface.fill(R::new(x0 + 4, y + (h - 5) / 2, 5, 5), &rack::hex(d.mint()), 1);
                 }
+                let mut type_ink = meta;
+                if balance && row.kind == Kind::Dir {
+                    type_ink = d.folder;
+                }
                 if h >= 14 {
                     let icon_y = y + (h - 14) / 2;
                     if row.kind == Kind::Dir {
                         d.folder(&mut c.surface, x0 + pad, icon_y);
                     } else if balance {
-                        d.file_icon(&mut c.surface, x0 + pad, icon_y, &row.name);
+                        type_ink = d.file_icon(&mut c.surface, x0 + pad, icon_y, &row.name);
                     } else {
                         d.document(&mut c.surface, x0 + pad, icon_y);
                     }
@@ -1260,7 +1264,7 @@ impl App {
                         &mut c.surface,
                         R::new(kind_x + PAD, y, kind_width - PAD - 4, h),
                         if balance { row.ext.to_ascii_uppercase() } else { row.ext.clone() },
-                        meta,
+                        type_ink,
                         if balance { 10 } else { FONT },
                         false,
                     );
