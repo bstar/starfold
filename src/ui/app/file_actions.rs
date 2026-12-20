@@ -473,12 +473,7 @@ mod tests {
     }
     fn cursor(app: &mut App, name: &str) {
         app.refresh();
-        let index = app
-            .view
-            .rows
-            .iter()
-            .position(|r| r.name.trim_end_matches('/') == name)
-            .unwrap();
+        let index = app.view.rows.position(name).unwrap();
         app.core.send(Command::CursorTo(index));
         app.refresh();
     }
@@ -494,7 +489,12 @@ mod tests {
         app.tick();
         assert_eq!(std::fs::read(&path).unwrap(), b"");
         assert_eq!(app.view.cursor_path.as_ref(), Some(&path));
-        assert!(app.view.rows.iter().any(|row| row.name == "new note.txt"));
+        assert!(app
+            .view
+            .rows
+            .cached
+            .iter()
+            .any(|row| row.name == "new note.txt"));
 
         choose_create(&mut app, overlays::context::Action::CreateFile);
         type_name(&mut app, "new note.txt");

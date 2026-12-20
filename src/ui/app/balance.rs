@@ -190,11 +190,7 @@ pub(super) fn summary(c: &mut Canvas<'_>, d: &Desk, view: &panels::stack::View<'
         return;
     }
     let (left, right) = c.sides();
-    let marked = view
-        .rows
-        .iter()
-        .filter(|row| row.mark == panels::stack::Mark::Marked)
-        .count();
+    let marked = view.rows.marked;
     let text = if marked > 0 {
         format!("{marked} marked")
     } else if !view.focused {

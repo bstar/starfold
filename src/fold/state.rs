@@ -210,6 +210,13 @@ impl State {
         }
     }
 
+    /// Resolve one absolute row without materializing the entire ordered listing.
+    pub fn row_entry(&self, frame: &Frame, row: usize) -> Option<&Entry> {
+        self.listing_of(&frame.dir)?
+            .entries
+            .get(*frame.rows.get(row)?)
+    }
+
     /// The entry the active frame's cursor sits on, if there is one -- `None`
     /// for an empty directory, a still-loading frame, or a query that
     /// matched nothing.
@@ -218,9 +225,7 @@ impl State {
             return search.results.get(search.cursor);
         }
         let frame = self.active_frame();
-        let listing = self.listings.get(&frame.dir)?;
-        let row = *frame.rows.get(frame.cursor)?;
-        listing.entries.get(row)
+        self.row_entry(frame, frame.cursor)
     }
 
     /// `(files, dirs, bytes)` for the active level's rule row -- e.g.
@@ -1418,7 +1423,7 @@ fn rebuild_rows(
     landing: Landing,
 ) {
     let visible = sort::order(&listing.entries, sort, hidden);
-    frame.rows = filter::rank(&frame.filter, &listing.entries, &visible);
+    frame.rows = filter::rank(&frame.filter, &listing.entries, &visible).into();
     match landing {
         Landing::Reset => reset_cursor(frame, listing),
         Landing::Refind => refind_cursor(frame, listing),

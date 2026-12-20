@@ -1224,13 +1224,7 @@ impl App {
                     desk::label(&mut c.surface, text_rect, text, ink, if balance { SMALL } else { FONT }, false);
                 }
             }
-            for (index, row) in view
-                .rows
-                .iter()
-                .enumerate()
-                .skip(view.scroll)
-                .take(usize::from(list.height))
-            {
+            for (index, row) in view.rows.visible(view.scroll, list.height) {
                 let (y, h) = c.band(list.y + (index - view.scroll) as u16);
                 let selected = view.focused && index == view.cursor;
                 let marked = row.mark == Mark::Marked;
@@ -1529,11 +1523,7 @@ impl App {
             } else {
                 self.stack_view()
             };
-            let marked = view
-                .rows
-                .iter()
-                .filter(|row| row.mark == panels::stack::Mark::Marked)
-                .count();
+            let marked = view.rows.marked;
             (
                 format!("{} entries, {marked} marked", view.rows.len()),
                 view.space

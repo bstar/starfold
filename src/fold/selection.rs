@@ -9,6 +9,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use super::entry::{Entry, EntryKind};
 use super::format::size;
@@ -52,14 +53,34 @@ impl Marked {
 /// running on every frame. A marked directory instead bumps
 /// [`Selection::unsized_dirs`], and the status row's `+` says the total is a
 /// lower bound until it is measured.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default)]
 pub struct Selection {
+    // A snapshot can reuse its filtered count or apply one known toggle.
+    // Bulk edits and missed updates require a fresh count. Sizing is unrelated.
+    membership: Arc<()>,
+    last_toggle: Option<(Arc<()>, PathBuf)>,
     marked: BTreeMap<PathBuf, Marked>,
     bytes: u64,
     unsized_dirs: usize,
 }
 
 impl Selection {
+    /// Identity of the current set of paths. Compare by Arc::ptr_eq.
+    pub fn membership(&self) -> &Arc<()> {
+        &self.membership
+    }
+
+    /// The one toggled path, only when no intervening membership edit was missed.
+    pub fn toggle_since(&self, previous: &Arc<()>) -> Option<&Path> {
+        let (before, path) = self.last_toggle.as_ref()?;
+        Arc::ptr_eq(before, previous).then_some(path)
+    }
+
+    fn invalidate_membership(&mut self) {
+        self.last_toggle = None;
+        self.membership = Arc::default();
+    }
+
     pub fn is_marked(&self, path: &Path) -> bool {
         self.marked.contains_key(path)
     }
@@ -78,6 +99,11 @@ impl Selection {
 
     /// Mark or unmark one entry, keeping the byte total in step.
     pub fn toggle(&mut self, entry: &Entry) {
+        self.last_toggle = Some((std::mem::take(&mut self.membership), entry.path.clone()));
+        self.flip(entry);
+    }
+
+    fn flip(&mut self, entry: &Entry) {
         if let Some(m) = self.marked.remove(&entry.path) {
             self.forget_size(m);
         } else {
@@ -90,6 +116,7 @@ impl Selection {
     /// Mark every entry given, skipping ones already marked so the total is
     /// not double-counted.
     pub fn mark_all(&mut self, entries: &[Entry]) {
+        self.invalidate_membership();
         for entry in entries {
             if !self.marked.contains_key(&entry.path) {
                 let m = mark_of(entry);
@@ -101,13 +128,15 @@ impl Selection {
 
     /// Flip every entry given: marked becomes unmarked and back again.
     pub fn invert(&mut self, entries: &[Entry]) {
+        self.invalidate_membership();
         for entry in entries {
-            self.toggle(entry);
+            self.flip(entry);
         }
     }
 
     /// Unmark everything, everywhere -- not just the entries on screen.
     pub fn forget(&mut self) {
+        self.invalidate_membership();
         self.marked.clear();
         self.bytes = 0;
         self.unsized_dirs = 0;
@@ -119,6 +148,7 @@ impl Selection {
     /// contribution was captured when it was marked rather than re-derived
     /// from a listing that may no longer have a row for it.
     pub fn forget_paths(&mut self, gone: &[PathBuf]) {
+        self.invalidate_membership();
         for path in gone {
             if let Some(m) = self.marked.remove(path) {
                 self.forget_size(m);

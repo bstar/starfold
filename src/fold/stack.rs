@@ -20,6 +20,7 @@
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 /// Identifies a [`Frame`] for the lifetime of its [`Stack`].
 ///
@@ -44,7 +45,8 @@ pub struct Frame {
     /// `Listing` is, so nothing here ever builds this -- `state::apply`
     /// rebuilds it whenever the listing, the sort, the hidden flag or the
     /// filter changes, and everything else just reads it.
-    pub rows: Vec<usize>,
+    /// A new allocation identifies a new order, even for equal-length sorts.
+    pub rows: Arc<[usize]>,
     /// The position in `rows` the cursor sits on. Kept in bounds by whoever
     /// rebuilds `rows`; a frame with no rows sits at `0`.
     pub cursor: usize,
@@ -65,7 +67,7 @@ impl Frame {
         Self {
             id,
             dir,
-            rows: Vec::new(),
+            rows: Arc::default(),
             cursor: 0,
             cursor_name: None,
             filter: String::new(),

@@ -2047,13 +2047,7 @@ impl App {
                     }
                 }
                 if !view.loading && view.error.is_none() {
-                    for (index, row) in view
-                        .rows
-                        .iter()
-                        .enumerate()
-                        .skip(view.scroll)
-                        .take(usize::from(list.height))
-                    {
+                    for (index, row) in view.rows.visible(view.scroll, list.height) {
                         let y = list.y + (index - view.scroll) as u16;
                         let cell = &background[(list.x, y)];
                         let name_cell = &background[(
@@ -6687,9 +6681,7 @@ mod tests {
         app.tick();
         let cursor = app
             .view
-            .rows
-            .iter()
-            .position(|r| r.name == "README.md")
+            .rows.position("README.md")
             .unwrap();
         app.core.send(Command::CursorTo(cursor));
         fake.pump();
@@ -6796,7 +6788,7 @@ mod tests {
         app.tick();
         let filtered = Controller::scene(&mut app, viewport);
         assert_eq!(app.view.rows.len(), 1);
-        assert_eq!(app.view.rows[0].name, "README.md");
+        assert_eq!(app.view.rows.cached[0].name, "README.md");
         assert!(filtered.components.iter().any(|component| matches!(component,
             Component::Surface { surface, .. } if surface.nodes.iter().any(|node| matches!(node,
                 starcore::native_surface::Primitive::Text { text, .. } if text == "FILTER / README│")))));
@@ -7154,9 +7146,7 @@ mod tests {
             let readme = pictures.join("harbour.png");
             let cursor = app
                 .view
-                .rows
-                .iter()
-                .position(|r| r.name == "harbour.png")
+                .rows.position("harbour.png")
                 .unwrap();
             app.core.send(Command::CursorTo(cursor));
             app.core.send(Command::ToggleMarkPath(readme.clone()));
@@ -9353,8 +9343,8 @@ mod tests {
         let progress = Controller::scene(&mut app, Viewport::default());
         assert_eq!(menu.interaction, progress.interaction);
     }
-    #[test]
-    fn large_listing_reuses_rows_and_transmits_only_the_visible_range() {
+    // Install an already enumerated directory, bypassing the default 50k read cap.
+    fn synthetic_listing(count: usize) -> (Config, Handle, crate::ui::fake::Fake) {
         let cfg = Config::default();
         let (core, fake) = crate::ui::fake::handle(cfg.core());
         {
@@ -9369,7 +9359,7 @@ mod tests {
                 .unwrap()
                 .clone();
             let mut listing = (**state.active_listing().unwrap()).clone();
-            listing.entries = (0..100_000)
+            listing.entries = (0..count)
                 .map(|i| {
                     let mut entry = template.clone();
                     entry.display = format!("file-{i:06}.txt");
@@ -9378,10 +9368,209 @@ mod tests {
                 })
                 .collect();
             state.listings.insert(dir, Arc::new(listing));
-            state.active_frame_mut().rows = (0..100_000).collect();
+            state.active_frame_mut().rows = (0..count).collect();
             state.active_frame_mut().cursor = 0;
             state.version += 1;
         }
+        (cfg, core, fake)
+    }
+
+    #[test]
+    #[ignore = "controller timing probe, run explicitly with --release --nocapture"]
+    fn directory_scene_timings() {
+        for count in [100, 100_000] {
+            for commander in [false, true] {
+                let (cfg, core, fake) = synthetic_listing(count);
+                if commander {
+                    core.send(Command::ToggleView);
+                }
+                let viewport = Viewport {
+                    columns: 120,
+                    rows: 40,
+                    width: 1200,
+                    height: 800,
+                    generation: 1,
+                };
+                let start = Instant::now();
+                let mut app = App::new(
+                    core,
+                    cfg,
+                    fake.home().join("config.toml"),
+                    None,
+                    Graphics::disabled(),
+                );
+                app.enable_graphical();
+                app.graphical.as_mut().unwrap().pixel_layout = true;
+                std::hint::black_box(Controller::scene(&mut app, viewport));
+                let first = start.elapsed();
+                let mut samples = [Vec::new(), Vec::new(), Vec::new()];
+                for _ in 0..15 {
+                    for (slot, event) in [
+                        Input::Key {
+                            code: "down".into(),
+                            modifiers: 0,
+                        },
+                        Input::Key {
+                            code: "char: ".into(),
+                            modifiers: 0,
+                        },
+                        Input::Pointer {
+                            action: "scroll_down".into(),
+                            button: 0,
+                            x: 20,
+                            y: 12,
+                            pixel: None,
+                            modifiers: 0,
+                        },
+                    ]
+                    .into_iter()
+                    .enumerate()
+                    {
+                        let start = Instant::now();
+                        Controller::input(&mut app, event);
+                        app.refresh();
+                        std::hint::black_box(Controller::scene(&mut app, viewport));
+                        samples[slot].push(start.elapsed());
+                    }
+                }
+                assert_eq!(fake.state().selection.len(), 15);
+                assert!(app.scroll[&app.view.frame_id] > 0);
+                let medians = samples.map(|mut times| {
+                    times.sort_unstable();
+                    times[times.len() / 2]
+                });
+                println!(
+                    "{count} commander={commander} first={first:?} cursor/mark/wheel={medians:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn deep_windows_keep_absolute_targets_and_independent_commander_marks() {
+        use panels::stack::Mark;
+        let (cfg, core, fake) = synthetic_listing(512);
+        let name = "旅行・か\u{3099}・🛰️-very-long-unicode-file-name.mkv";
+        {
+            let mut state = fake.state_mut();
+            let listing = Arc::make_mut(state.listings.get_mut(fake.home()).unwrap());
+            listing.entries[300].display = name.into();
+            listing.entries[300].path = fake.home().join(name);
+        }
+        let mut app = App::new(
+            core,
+            cfg,
+            fake.home().join("config.toml"),
+            None,
+            Graphics::disabled(),
+        );
+        app.enable_graphical();
+        app.set_now(crate::fold::testing::now());
+        let mut viewport = Viewport {
+            columns: 120,
+            rows: 40,
+            width: 1200,
+            height: 800,
+            generation: 1,
+        };
+        let top = Controller::scene(&mut app, viewport);
+        app.core.send(Command::CursorTo(300));
+        app.refresh();
+        let deep = Controller::scene(&mut app, viewport);
+        assert_ne!(deep.interaction, top.interaction);
+        assert!(deep.scroll_interaction.is_some());
+        assert_eq!(deep.scroll_interaction, top.scroll_interaction);
+        assert!(deep.components.iter().any(|c| matches!(c,
+            Component::ListRow { label, selected: true, .. } if label == name)));
+        let before = app.view.rows.formatted;
+        app.core.send(Command::ToggleMark);
+        app.refresh();
+        assert_eq!(app.view.rows.formatted, before + 1);
+        assert_eq!(app.view.rows.recounts, 0);
+        assert_eq!(app.view.rows.window().get(300).unwrap().mark, Mark::Marked);
+        assert_eq!(
+            app.view.rows.window().get(301).unwrap().mark,
+            Mark::Unmarked
+        );
+        app.core.send(Command::CursorTo(20));
+        app.refresh();
+        assert_eq!(app.view.rows.marked, 1);
+        assert!(app.view.rows.window().get(300).is_none());
+        app.core.send(Command::SetFilter("file-00001".into()));
+        app.refresh();
+        assert_eq!(app.view.rows.marked, 0);
+        assert!(app
+            .view
+            .rows
+            .cached
+            .iter()
+            .all(|r| r.mark == Mark::Unmarked));
+        app.core.send(Command::ClearFilter);
+        app.core.send(Command::ToggleView);
+        app.core.send(Command::CursorTo(250));
+        app.refresh();
+        let original = app.panes[0].rows.window().get(250).unwrap().name.clone();
+        app.core.send(Command::ToggleMark);
+        app.core.send(Command::FocusPane(1));
+        app.core.send(Command::CursorTo(250));
+        app.refresh();
+        assert_eq!(app.panes[0].rows.marked, 1);
+        assert_eq!(app.panes[1].rows.marked, 0);
+        assert_eq!(
+            app.panes[1].rows.window().get(250).unwrap().mark,
+            Mark::None
+        );
+        app.core.send(Command::SetSort(SortOrder {
+            reverse: true,
+            ..SortOrder::default()
+        }));
+        app.refresh();
+        assert_ne!(app.panes[1].rows.window().get(250).unwrap().name, original);
+        assert_eq!(app.panes[0].rows.window().get(250).unwrap().name, original);
+        for height in [80, 24, 54] {
+            viewport.rows = height;
+            viewport.height = u32::from(height) * 20;
+            viewport.generation += 1;
+            Controller::scene(&mut app, viewport);
+            for i in 0..2 {
+                let pane = app.pane_view(i);
+                let track = app.bars.track_of(Bar::Commander(i)).unwrap();
+                assert_eq!(
+                    pane.rows.visible(pane.scroll, track.height).count(),
+                    usize::from(track.height)
+                );
+                assert!(pane.rows.cached.len() <= 2 * app.row_radius + 1);
+            }
+        }
+        app.core.send(Command::ToggleView);
+        app.refresh();
+        assert_eq!(app.view.rows.marked, 1);
+        let index = app.view.rows.position(name).unwrap();
+        app.core.send(Command::CursorTo(index));
+        app.refresh();
+        assert_eq!(
+            app.view.rows.window().get(index).unwrap().mark,
+            Mark::Marked
+        );
+        // Coalesced edits and bulk operations must still report the full filtered total.
+        app.core.send(Command::ToggleMark);
+        app.core.send(Command::CursorTo(42));
+        app.core.send(Command::ToggleMark);
+        app.refresh();
+        assert_eq!(app.view.rows.marked, 1);
+        assert_eq!(app.view.rows.window().get(42).unwrap().mark, Mark::Marked);
+        app.core.send(Command::MarkAll);
+        app.refresh();
+        assert_eq!(app.view.rows.marked, 512);
+        app.core.send(Command::InvertMarks);
+        app.refresh();
+        assert_eq!(app.view.rows.marked, 0);
+        assert!(app.view.rows.cached.iter().all(|r| r.mark == Mark::None));
+    }
+
+    #[test]
+    fn large_listing_reuses_rows_and_transmits_only_the_visible_range() {
+        let (cfg, core, fake) = synthetic_listing(100_000);
         let mut app = App::new(
             core,
             cfg,
@@ -9393,7 +9582,8 @@ mod tests {
         // Rows are rebuilt when the wall-clock minute changes (relative file
         // ages); pin the clock so a minute boundary cannot fail the test.
         app.set_now(crate::fold::testing::now());
-        let pointer = app.view.rows.as_ptr();
+        let initial = app.view.rows.formatted;
+        assert!(initial <= 2 * (app.row_radius + 1));
         let mut times = vec![];
         for _ in 0..100 {
             let started = Instant::now();
@@ -9404,13 +9594,11 @@ mod tests {
                     modifiers: 0,
                 },
             );
+            app.refresh();
             let scene = Controller::scene(&mut app, Viewport::default());
             times.push(started.elapsed().as_secs_f64() * 1000.0);
-            assert_eq!(
-                app.view.rows.as_ptr(),
-                pointer,
-                "Cursor changes must reuse the listing presentation"
-            );
+            assert!(app.view.rows.cached.len() <= 2 * app.row_radius + 1);
+            assert!(app.view.rows.formatted <= initial + 100 + app.row_radius);
             assert!(
                 scene
                     .components

@@ -104,6 +104,33 @@ pub struct Crumb {
     pub count: Option<usize>,
 }
 
+/// Rows are indexed in the full filtered order, even when only a slice is resident.
+pub struct Window<'a> {
+    pub first: usize,
+    pub cached: &'a [Row],
+    pub total: usize,
+    pub marked: usize,
+}
+
+impl Window<'_> {
+    pub fn len(&self) -> usize {
+        self.total
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.total == 0
+    }
+
+    pub fn get(&self, index: usize) -> Option<&Row> {
+        self.cached.get(index.checked_sub(self.first)?)
+    }
+
+    pub fn visible(&self, scroll: usize, height: u16) -> impl Iterator<Item = (usize, &Row)> {
+        let end = self.total.min(scroll + usize::from(height));
+        (scroll..end).filter_map(|i| self.get(i).map(|row| (i, row)))
+    }
+}
+
 pub struct View<'a> {
     pub theme: &'a Theme,
     pub focused: bool,
@@ -114,7 +141,7 @@ pub struct View<'a> {
     /// permission denied"` -- already worded by the caller, who knows
     /// whether the level read cleanly.
     pub rule: String,
-    pub rows: &'a [Row],
+    pub rows: Window<'a>,
     pub cursor: usize,
     pub scroll: usize,
     pub fold_rows: u16,
@@ -538,13 +565,7 @@ fn render_list(area: Rect, buf: &mut Buffer, t: &Theme, v: &View<'_>) {
 
     let cols = columns(area.width);
 
-    for (i, row) in v
-        .rows
-        .iter()
-        .enumerate()
-        .skip(v.scroll)
-        .take(usize::from(area.height))
-    {
+    for (i, row) in v.rows.visible(v.scroll, area.height) {
         let y = area.y + u16::try_from(i - v.scroll).unwrap_or(0);
         render_row(
             area.x,
@@ -787,7 +808,12 @@ mod tests {
             focused: true,
             crumbs,
             rule: "starwire/ \u{2500}\u{2500} 2 files".to_string(),
-            rows,
+            rows: Window {
+                first: 0,
+                cached: rows,
+                total: rows.len(),
+                marked: 0,
+            },
             cursor: 0,
             scroll: 0,
             fold_rows: 6,

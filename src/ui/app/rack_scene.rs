@@ -608,7 +608,6 @@ impl App {
                     let stack = if stack == 0 { 0 } else { 3 - stack };
                     ((stack, frame), offset)
                 }).collect();
-                self.row_stamps.swap(1, 2);
                 self.panes.swap(0, 1);
                 if let Some((_, pane, true)) = &mut self.audio_focus_origin {
                     *pane = 1 - *pane;
@@ -1136,13 +1135,7 @@ impl App {
                     true,
                 );
             }
-            for (index, row) in view
-                .rows
-                .iter()
-                .enumerate()
-                .skip(view.scroll)
-                .take(usize::from(list.height))
-            {
+            for (index, row) in view.rows.visible(view.scroll, list.height) {
                 let y = list.y + (index - view.scroll) as u16;
                 let selected = view.focused && index == view.cursor;
                 if selected {
@@ -1188,11 +1181,7 @@ impl App {
                     false,
                 );
             }
-            let marked = view
-                .rows
-                .iter()
-                .filter(|r| r.mark == panels::stack::Mark::Marked)
-                .count();
+            let marked = view.rows.marked;
             c.text(
                 Rect::new(list.x, list.bottom(), list.width, 1),
                 format!(
@@ -1483,11 +1472,10 @@ impl App {
             false,
             true,
         );
-        let row = self
-            .view
-            .rows
-            .iter()
-            .find(|r| Some(r.name.trim_end_matches('/')) == self.view.preview_name.as_deref());
+        let rows = self.view.rows.window();
+        let row = rows
+            .get(self.view.cursor)
+            .filter(|r| Some(r.name.trim_end_matches('/')) == self.view.preview_name.as_deref());
         for (i, (label, value)) in [
             (
                 "SIZE",

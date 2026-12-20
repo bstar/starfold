@@ -1031,7 +1031,7 @@ impl App {
         let state = self.core.state();
         let stack = state.tabs.active().stacks.get(stack_index)?;
         let frame = stack.active();
-        let entry = *state.rows(frame).get(row)?;
+        let entry = state.row_entry(frame, row)?;
         let selection = state.selection_for_stack(stack_index);
         let sources: Vec<PathBuf> = if selection.is_marked(&entry.path) {
             selection.paths().map(PathBuf::from).collect()
@@ -1116,7 +1116,7 @@ impl App {
         };
         let target = match hit {
             Some(panels::stack::Hit::Row(row)) => {
-                let entry = *state.rows(frame).get(row)?;
+                let entry = state.row_entry(frame, row)?;
                 if entry.kind == EntryKind::Dir || entry.link_kind == Some(EntryKind::Dir) {
                     Some(entry.path.clone())
                 } else {

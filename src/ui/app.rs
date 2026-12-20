@@ -112,7 +112,7 @@ pub struct ViewData {
     pub crumbs: Vec<panels::stack::Crumb>,
     /// `"starwire/ ── 14 files · 3 dirs · 84.2 MB"`.
     pub rule: String,
-    pub rows: Vec<panels::stack::Row>,
+    pub rows: rows::Snapshot,
     pub cursor: usize,
     /// The path the cursor sits on, for `o`, `r` and for following the
     /// preview -- the stack panel's own `Row` carries no path, only a name.
@@ -159,7 +159,7 @@ impl ViewData {
         Self {
             crumbs: Vec::new(),
             rule: String::new(),
-            rows: Vec::new(),
+            rows: rows::Snapshot::default(),
             cursor: 0,
             cursor_path: None,
             search_active: false,
@@ -207,7 +207,7 @@ struct Scaled {
 struct PaneView {
     dir: PathBuf,
     key: (usize, FrameId),
-    rows: Vec<panels::stack::Row>,
+    rows: rows::Snapshot,
     cursor: usize,
     filter: String,
     loading: bool,
@@ -265,7 +265,7 @@ fn place_items(state: &crate::fold::State) -> Vec<super::places::PlaceItem> {
 pub struct App {
     update_notices: Option<crate::updates::Notices>,
     pending_update_notices: std::collections::VecDeque<Vec<String>>,
-    row_stamps: [Option<rows::Stamp>; 3],
+    row_radius: usize,
     #[cfg(feature = "terminal-graphics")]
     graphical: Option<graphical::State>,
     tab_ui: HashMap<crate::fold::tab::TabId, workspace::UiContext>,
@@ -1036,7 +1036,7 @@ impl App {
             focused: self.layout.focus() == ModuleId::Stack && pane == self.active_pane,
             crumbs: &[],
             rule: home_relative(&p.dir, &self.view.home),
-            rows: &p.rows,
+            rows: p.rows.window(),
             cursor: p.cursor,
             scroll: self.scroll.get(&p.key).copied().unwrap_or(0),
             fold_rows: 0,
@@ -1068,7 +1068,7 @@ impl App {
         let audio_cell_size = transport_cell_size(&mut graphics);
 
         let mut app = Self {
-            row_stamps: [None, None, None],
+            row_radius: 24,
             #[cfg(feature = "terminal-graphics")]
             graphical: None,
             tab_ui: HashMap::new(),
@@ -1723,26 +1723,19 @@ impl App {
             .map(|(index, stack)| {
                 let frame = stack.active();
                 let listing = state.listing_of(&frame.dir);
-                let mut old = old_panes.next();
-                let previous = rows::Snapshot {
-                    rows: old
-                        .as_mut()
-                        .map(|pane| std::mem::take(&mut pane.rows))
-                        .unwrap_or_default(),
-                };
-                let snapshot = rows::refresh(
-                    &mut self.row_stamps[index],
-                    previous,
+                let previous = old_panes.next().map(|pane| pane.rows).unwrap_or_default();
+                let rows = previous.refresh(
                     &state,
                     frame,
                     state.selection_for_stack(index),
+                    self.row_radius,
                     &self.tz,
                     now,
                 );
                 PaneView {
                     dir: frame.dir.clone(),
                     key: (index, frame.id),
-                    rows: snapshot.rows,
+                    rows,
                     cursor: frame.cursor,
                     filter: frame.filter.clone(),
                     loading: frame.loading,
@@ -1772,24 +1765,17 @@ impl App {
             places.set_items(place_items(&state));
             places.set_status(state.places.loading, state.places.error.clone(), unmounting);
         }
-        let mut snapshot = if state.search.is_some() {
-            self.row_stamps[0] = None;
-            rows::Snapshot::default()
+        let listing = state.listing_of(&active.dir);
+        let dir_stats = if state.search.is_some() {
+            None
+        } else if self.view.show_hidden == state.show_hidden && self.view.rows.same_listing(listing)
+        {
+            self.view.dir_stats
         } else {
-            rows::refresh(
-                &mut self.row_stamps[0],
-                rows::Snapshot {
-                    rows: std::mem::take(&mut self.view.rows),
-                },
-                &state,
-                active,
-                &state.selection,
-                &self.tz,
-                now,
-            )
+            state.dir_stats()
         };
-        let rows: Vec<panels::stack::Row> = if let Some(search) = &state.search {
-            search
+        let rows = if let Some(search) = &state.search {
+            let results = search
                 .results
                 .iter()
                 .map(|entry| {
@@ -1805,12 +1791,19 @@ impl App {
                     }
                     row
                 })
-                .collect()
+                .collect();
+            rows::Snapshot::search(results)
         } else {
-            std::mem::take(&mut snapshot.rows)
+            std::mem::take(&mut self.view.rows).refresh(
+                &state,
+                active,
+                &state.selection,
+                self.row_radius,
+                &self.tz,
+                now,
+            )
         };
 
-        let listing = state.listing_of(&active.dir);
         let error = if let Some(search) = &state.search {
             search.errors.first().cloned()
         } else {
@@ -1867,7 +1860,7 @@ impl App {
                 )
             }
         } else {
-            match state.dir_stats() {
+            match dir_stats {
                 Some((files, dirs, bytes)) => format!(
                     "{name} \u{2500}\u{2500} {files} files \u{b7} {dirs} dirs \u{b7} {}",
                     crate::fold::format::size(bytes)
@@ -2008,11 +2001,7 @@ impl App {
                 active.filter.clone()
             },
             marked: state.selection.summary(),
-            dir_stats: if state.search.is_some() {
-                None
-            } else {
-                state.dir_stats()
-            },
+            dir_stats,
             space: listing.and_then(|l| l.space),
             active_dir: state
                 .search
@@ -2070,6 +2059,44 @@ impl App {
                 self.repaint = true;
             }
         }
+        self.clamp_scrolls();
+    }
+
+    // Layout can change without a new core version. Refill only the row
+    // windows, keeping in-flight previews, operations and overlays intact.
+    fn resize_row_windows(&mut self, height: usize) {
+        if self.row_radius == height {
+            return;
+        }
+        self.row_radius = height;
+        let state = self.core.state();
+        if state.version != self.seen_version {
+            drop(state);
+            self.refresh();
+            return;
+        }
+        let now = self.now_override.unwrap_or_else(std::time::SystemTime::now);
+        if !self.view.search_active {
+            self.view.rows = std::mem::take(&mut self.view.rows).refresh(
+                &state,
+                state.active_frame(),
+                &state.selection,
+                height,
+                &self.tz,
+                now,
+            );
+        }
+        for (index, pane) in self.panes.iter_mut().enumerate() {
+            pane.rows = std::mem::take(&mut pane.rows).refresh(
+                &state,
+                state.tabs.active().stacks[index + 1].active(),
+                state.selection_for_stack(index + 1),
+                height,
+                &self.tz,
+                now,
+            );
+        }
+        drop(state);
         self.clamp_scrolls();
     }
 
@@ -3841,7 +3868,7 @@ impl App {
             focused: self.layout.focus() == ModuleId::Stack,
             crumbs: &self.view.crumbs,
             rule: self.view.rule.clone(),
-            rows: &self.view.rows,
+            rows: self.view.rows.window(),
             cursor: self.view.cursor,
             scroll: self.scroll.get(&self.view.frame_id).copied().unwrap_or(0),
             fold_rows: self.layout.fold_rows,
@@ -4202,6 +4229,7 @@ impl App {
                 &self.theme,
             );
         }
+        self.resize_row_windows(usize::from(regions.rect_of(ModuleId::Stack).height));
         let focus = self.layout.focus();
 
         if self.commander {
@@ -4668,6 +4696,16 @@ fn audio_candidates(state: &crate::fold::State) -> Vec<PathBuf> {
         .collect()
 }
 
+fn row_mark(entry: &Entry, selection: &Selection) -> panels::stack::Mark {
+    if selection.is_empty() {
+        panels::stack::Mark::None
+    } else if selection.is_marked(&entry.path) {
+        panels::stack::Mark::Marked
+    } else {
+        panels::stack::Mark::Unmarked
+    }
+}
+
 fn build_row(
     entry: &Entry,
     selection: &Selection,
@@ -4711,16 +4749,8 @@ fn build_row(
         .map(|t| crate::fold::format::when(t, tz, now))
         .unwrap_or_else(|| "-".to_string());
 
-    let mark = if selection.is_empty() {
-        panels::stack::Mark::None
-    } else if selection.is_marked(&entry.path) {
-        panels::stack::Mark::Marked
-    } else {
-        panels::stack::Mark::Unmarked
-    };
-
     panels::stack::Row {
-        mark,
+        mark: row_mark(entry, selection),
         name,
         kind,
         ext,
@@ -6177,8 +6207,7 @@ mod tests {
     fn row_index(app: &App, name: &str) -> usize {
         app.view
             .rows
-            .iter()
-            .position(|r| r.name.trim_end_matches('/') == name)
+            .position(name)
             .unwrap_or_else(|| panic!("{name} is not listed: {:?}", app.view.rows))
     }
 
@@ -6505,6 +6534,7 @@ mod tests {
         assert!(app
             .view
             .rows
+            .cached
             .iter()
             .any(|r| r.name.trim_end_matches('/') == "starwire"));
     }
@@ -6534,15 +6564,15 @@ mod tests {
         app.key(code(KeyCode::Enter));
 
         assert!(!app.view.rows.is_empty(), "{:?}", app.view.rows);
-        for row in &app.view.rows {
+        for row in &app.view.rows.cached {
             assert!(
                 row.name.to_lowercase().contains("car"),
                 "{:?} does not match the filter",
                 row.name
             );
         }
-        assert!(app.view.rows.iter().any(|r| r.name == "Cargo.toml"));
-        assert!(!app.view.rows.iter().any(|r| r.name == "README.md"));
+        assert!(app.view.rows.cached.iter().any(|r| r.name == "Cargo.toml"));
+        assert!(!app.view.rows.cached.iter().any(|r| r.name == "README.md"));
     }
 
     #[test]

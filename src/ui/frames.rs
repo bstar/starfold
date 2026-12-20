@@ -147,15 +147,11 @@ fn content_search_frames() {
     insta::assert_snapshot!("content-search-60x21", floor);
 }
 
-/// The row named `name`'s index in whatever level is active, by the same
-/// name-matching `ui/app.rs`'s own tests use -- panics with the whole row
-/// list when it is not there, which is a better failure than an out-of-range
-/// index a moment later.
+/// Look up the absolute row, including entries outside the cached window.
 fn row_index(app: &App, name: &str) -> usize {
     app.view()
         .rows
-        .iter()
-        .position(|r| r.name.trim_end_matches('/') == name)
+        .position(name)
         .unwrap_or_else(|| panic!("{name} is not listed: {:?}", app.view().rows))
 }
 
