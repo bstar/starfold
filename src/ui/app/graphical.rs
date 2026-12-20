@@ -2358,6 +2358,7 @@ impl App {
                 RackHit::Word(word) => std::mem::discriminant(word).hash(&mut targets),
                 RackHit::Pane(pane, action) => (pane, action).hash(&mut targets),
                 RackHit::Operation(index) => index.hash(&mut targets),
+                RackHit::StopActive(id) => id.hash(&mut targets),
             }
         }
         for (rect, pane, path) in &self.graphical.as_ref().unwrap().breadcrumb_hits {
@@ -6468,6 +6469,62 @@ mod tests {
                 assert_eq!((app.panes[1].sort.key, app.panes[1].sort.reverse), (SortKey::Time, true));
             }
         }
+    }
+
+    #[test]
+    fn outline_footer_stops_the_displayed_copy_without_focusing_operations() {
+        let mut cfg = Config::default();
+        cfg.ui.theme = "playtronics".into();
+        let (core, fake) = crate::ui::fake::handle(cfg.core());
+        let mut app = App::new(core, cfg, fake.home().join("config.toml"), None, Graphics::disabled());
+        app.enable_graphical();
+        app.graphical.as_mut().unwrap().pixel_layout = true;
+        fake.pump();
+        let dest = fake.fixture.path("empty");
+        for source in ["projects/starwire/README.md", "projects/starwire/src/main.rs"] {
+            app.core.send(Command::QueueOperation {
+                kind: OpKind::Copy,
+                sources: vec![fake.fixture.path(source)],
+                dest: Some(dest.clone()),
+            });
+        }
+        app.tick();
+        let id = app.running_op_id().unwrap();
+        let viewport = Viewport {
+            columns: 100, rows: 36, width: 700, height: 576, generation: 1,
+        };
+        Controller::scene(&mut app, viewport);
+        let cancel_rect = |app: &App| app.graphical.as_ref().unwrap().rack_hits.iter()
+            .find(|(_, hit)| matches!(hit, RackHit::StopActive(target) if *target == id))
+            .map(|(rect, _)| *rect);
+        let rect = cancel_rect(&app).expect("cancel button while planning");
+        fake.pump_one_op();
+        app.tick();
+        assert_eq!(fake.state().queue.running().unwrap().id, id);
+        Controller::scene(&mut app, viewport);
+        assert_eq!(cancel_rect(&app), Some(rect));
+        let (x, y) = physical_cell(&app, rect.x + rect.width / 2, rect.y);
+        for action in ["down", "up"] {
+            Controller::input(&mut app, Input::Pointer {
+                pixel: None, action: action.into(), button: 0, x, y, modifiers: 0,
+            });
+        }
+        assert!(fake.state().queue.is_paused());
+        assert!(fake.state().queue.iter().find(|op| op.id == id).unwrap().progress.is_cancelled());
+        assert_eq!(app.layout.focus(), ModuleId::Stack);
+        fake.pump();
+        app.tick();
+        assert!(!dest.join("README.md").exists());
+        Controller::scene(&mut app, viewport);
+        assert!(cancel_rect(&app).is_none());
+
+        app.core.send(Command::Run);
+        let next = app.running_op_id().unwrap();
+        assert_ne!(next, id);
+        app.rack_click(RackHit::StopActive(id));
+        assert!(!fake.state().queue.is_paused());
+        fake.pump();
+        assert!(dest.join("main.rs").exists());
     }
 
     #[test]

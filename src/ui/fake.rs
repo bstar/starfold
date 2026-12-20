@@ -188,6 +188,11 @@ impl Fake {
         }
     }
 
+    /// Advance planning without also executing the resulting transfer.
+    pub fn pump_one_op(&self) {
+        self.run_ops(self.ops.try_recv().expect("expected an operations job"));
+    }
+
     /// Run one ops job through [`worker::perform_ops`] and fold its result
     /// in -- the inline equivalent of one turn through `spawn_ops`'s loop
     /// body.

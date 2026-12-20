@@ -1564,7 +1564,7 @@ impl App {
         let edge = width.saturating_sub(PAD - 3);
         let badge = R::new(edge.saturating_sub(BADGE + 3), y, BADGE, tall);
         let seated = tall >= 18 && x + 160 + BADGE + 3 <= edge;
-        let end = if seated { badge.x } else { edge };
+        let mut end = if seated { badge.x } else { edge };
         if seated {
             d.sink(&mut c.surface, badge, BADGE_FILL);
             // The badge is drawn at the right of a 52 px slot; this one puts
@@ -1575,6 +1575,37 @@ impl App {
                 width: 52,
                 height: badge.height,
             });
+        }
+        // Stay reachable even when Operations is folded or a note covers progress.
+        // Capture the painted operation so a late click cannot stop its successor.
+        let active = {
+            let state = self.core.state();
+            let active = state.queue.iter()
+                .find(|op| matches!(op.status, OpStatus::Planning | OpStatus::Running))
+                .map(|op| (op.id, op.kind, op.progress.is_cancelled()));
+            active
+        };
+        if let Some((id, kind, stopping)) = active {
+            let label = match (stopping, kind) {
+                (true, _) => "Stopping…",
+                (_, OpKind::Copy) => "Cancel copy   Ctrl+X",
+                (_, OpKind::Move) => "Cancel move   Ctrl+X",
+                _ => "Cancel   Ctrl+X",
+            };
+            let space = end.saturating_sub(x + 8);
+            let label = if desk::width(label, FONT, true) + PAD * 2 > space && !stopping {
+                "Cancel"
+            } else { label };
+            let w = (desk::width(label, FONT, true) + PAD * 2).min(space);
+            let r = R::new(end - w, y, w, tall);
+            let ink = if stopping { d.dim } else { self.theme.error };
+            c.surface.fill(r, &rack::hex(d.face.mix(ink, 0.18)), 5);
+            desk::label_centered(&mut c.surface, r, label, ink, FONT, true);
+            if !stopping {
+                c.hits.push((c.cells(r, area.bottom().saturating_sub(2).max(area.y), area.height.min(2)), RackHit::StopActive(id)));
+            }
+            end = r.x.saturating_sub(PAD);
+            tail.clear();
         }
         while !tail.is_empty() && x + 160 + span(&tail) > end {
             tail.pop();

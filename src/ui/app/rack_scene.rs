@@ -15,6 +15,7 @@ pub(super) enum RackHit {
     Word(panels::Word),
     Pane(usize, Action),
     Operation(usize),
+    StopActive(OpId),
 }
 
 pub(super) const OUTLINE_MENU_HEIGHT: u32 = 52;
@@ -579,6 +580,7 @@ impl App {
                 self.act(Action::Filter);
             }
             RackHit::Action(action) => self.act(action),
+            RackHit::StopActive(id) => self.core.send(Command::StopActive(id)),
             RackHit::Transfer(kind) => {
                 use crate::ui::overlays::context::Request;
                 let state = self.core.state();
