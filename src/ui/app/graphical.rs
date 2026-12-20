@@ -95,6 +95,10 @@ impl State {
     pub(super) fn drag_regions(&self) -> Option<&Regions> {
         self.drag.as_ref().and_then(|drag| drag.regions.as_ref())
     }
+    pub(super) fn supports_dropdown(&self) -> bool {
+        self.uses_pixel_layout() && self.authorization.is_none()
+            && self.viewport.is_some_and(|v| v.width >= 180 && v.height >= 232)
+    }
     pub(super) fn uses_pixel_layout(&self) -> bool {
         self.pixel_layout && self.padded_chrome && self.surface_mode && !self.cell_mode
     }
@@ -1726,9 +1730,11 @@ impl App {
         self.audio_path.hash(&mut scroll_targets);
         self.audio_here().hash(&mut scroll_targets);
         let modal = self.overlays.is_open() || self.places.is_some() || self.tab_picker.is_some();
+        let dropdown = self.layout.outline && self.graphical.as_ref().unwrap().supports_dropdown()
+            && self.places.is_some();
         let mut modal_rects = self.overlays.graphical_rects(area);
         if modal_rects.is_empty() {
-            if self.places.is_some() {
+            if self.places.is_some() && !dropdown {
                 modal_rects.push(super::super::places::rect(area));
             } else if let Some(picker) = self.tab_picker.as_mut() {
                 modal_rects = picker.graphical_rects(area);
@@ -2544,7 +2550,7 @@ impl App {
             let mut clickable = Vec::new();
             if modal {
                 clickable.extend(self.overlays.pointer_regions(area));
-                if let Some(places) = self.places.as_ref() {
+                if let Some(places) = self.places.as_ref().filter(|_| !dropdown) {
                     clickable.extend(places.pointer_regions(area));
                 }
                 if let Some(picker) = self.tab_picker.as_mut() {
@@ -2707,6 +2713,16 @@ impl App {
                     .find(|p| p.source == regions.rect_of(ModuleId::Preview).into())
                 {
                     balance_video_padding(p);
+                }
+            }
+            if dropdown {
+                let stack = regions.rect_of(ModuleId::Stack);
+                if let Some(p) = scene.placements.iter().find(|p| p.source.x == stack.x && p.source.y == stack.y) {
+                    let toolbar = (p.row_edge(3).round() as u16).clamp(8, rack_scene::OUTLINE_MENU_HEIGHT as u16);
+                    let anchor = (p.target.x + 8, p.target.y + toolbar);
+                    self.places.as_mut().unwrap().mount_dropdown(
+                        &mut scene, self.theme.rack.desk().unwrap(), anchor,
+                    );
                 }
             }
             state.placements = scene.placements.clone();
@@ -3234,6 +3250,21 @@ impl Controller for App {
                     self.reveal_video_controls();
                     self.video_pointer(&action, button, x, y);
                     return;
+                }
+                if let Some(places) = self.places.as_mut() {
+                    let state = self.graphical.as_ref().unwrap();
+                    if let Some(v) = state.viewport.filter(|_| self.layout.outline
+                        && state.supports_dropdown())
+                    {
+                        let [px, py] = pixel.unwrap_or_else(|| [
+                            (2 * u32::from(x) + 1) * v.width / (2 * u32::from(v.columns.max(1))),
+                            (2 * u32::from(y) + 1) * v.height / (2 * u32::from(v.rows.max(1))),
+                        ]);
+                        if let Some(answer) = places.dropdown_pointer(&action, button, px, py) {
+                            self.place_action(answer);
+                        }
+                        return;
+                    }
                 }
                 if self.video_picker_pointer(&action, button, x, y) {
                     return;
@@ -4144,6 +4175,7 @@ impl App {
         if modifiers & !starcore::crossterm::event::KeyModifiers::SHIFT.bits() != 0
             || self.layout.focus() != ModuleId::Preview
             || self.overlays.is_open()
+            || self.places.is_some()
             || self.video_words().is_none()
         {
             return false;
@@ -6474,6 +6506,58 @@ mod tests {
                 assert_eq!((app.panes[1].sort.key, app.panes[1].sort.reverse), (SortKey::Time, true));
             }
         }
+    }
+
+    #[test]
+    fn playtronics_places_anchors_below_the_toolbar_and_targets_the_active_pane() {
+        let mut cfg = Config::default();
+        cfg.ui.theme = "playtronics".into();
+        let (core, fake) = crate::ui::fake::handle(cfg.core());
+        let mut app = App::new(core, cfg, fake.home().join("config.toml"), None, Graphics::disabled());
+        app.enable_graphical();
+        app.graphical.as_mut().unwrap().pixel_layout = true;
+        let left = fake.fixture.path("projects/starwire");
+        app.core.send(Command::RestoreCommander {
+            dirs: [left.clone(), fake.fixture.path("empty")],
+            active: 1,
+            enabled: true,
+        });
+        fake.pump();
+        app.tick();
+        let viewport = Viewport { columns: 160, rows: 60, width: 1120, height: 960, generation: 1 };
+        let click = |app: &mut App, px: u32, py: u32| {
+            for action in ["down", "up"] {
+                Controller::input(app, Input::Pointer {
+                    pixel: Some([px, py]), action: action.into(), button: 0,
+                    x: (px / 7) as u16, y: (py / 16) as u16, modifiers: 0,
+                });
+            }
+        };
+        let base = Controller::scene(&mut app, viewport);
+        let stack = app.layout.last.as_ref().unwrap().rect_of(ModuleId::Stack);
+        let toolbar = base.placements.iter().find(|p| p.source.y == stack.y).unwrap().target;
+        click(&mut app, 48, u32::from(toolbar.y) + 24);
+        let scene = Controller::scene(&mut app, viewport);
+        let menu = scene.placements.iter().find(|p| p.overlay.is_some()).unwrap();
+        menu.validate(viewport).unwrap();
+        assert_eq!(menu.target.x, toolbar.x + 8);
+        assert_eq!(menu.target.y, toolbar.y + rack_scene::OUTLINE_MENU_HEIGHT as u16);
+        assert!(scene.components.iter().any(|c| matches!(c, Component::Menu { .. })));
+        assert!(!scene.components.iter().any(|c| matches!(c, Component::Dialog { .. })));
+        click(&mut app, 460, 230);
+        assert!(app.places.is_none());
+        assert_eq!(app.active_pane, 1, "outside press must not reach the left pane");
+        app.act(Action::Places);
+        for c in "home".chars() {
+            app.key(KeyEvent::new(KeyCode::Char(c), starcore::crossterm::event::KeyModifiers::NONE));
+        }
+        Controller::scene(&mut app, viewport);
+        click(&mut app, 65, u32::from(menu.target.y) + 80);
+        assert!(app.places.is_none());
+        fake.pump();
+        app.tick();
+        assert_eq!(app.panes[0].dir, left);
+        assert_eq!(app.panes[1].dir, fake.home());
     }
 
     #[test]

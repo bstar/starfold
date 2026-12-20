@@ -42,7 +42,10 @@ impl App {
                     break;
                 }
                 let face = R::new(x, y, w, h);
-                let color = if label == "Copy" || label == "Yank" {
+                let open = label == "Places" && self.places.is_some();
+                let color = if open {
+                    d.title
+                } else if label == "Copy" || label == "Yank" {
                     d.mint()
                 } else {
                     d.ink
@@ -53,8 +56,11 @@ impl App {
                     let a = x + w - 19;
                     for i in 0..4 {
                         for dx in [i, 6 - i] {
-                            c.surface
-                                .fill(R::new(a + dx, top + 6 + i, 1, 1), &rack::hex(d.dim), 0);
+                            c.surface.fill(
+                                R::new(a + dx, top + if open { 9 - i } else { 6 + i }, 1, 1),
+                                &rack::hex(if open { d.title } else { d.dim }),
+                                0,
+                            );
                         }
                     }
                     c.surface

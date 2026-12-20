@@ -4,6 +4,9 @@
 //! and Root. This module owns only transient dialog state and returns actions
 //! for the app to send to the core.
 
+#[cfg(feature = "terminal-graphics")]
+mod dropdown;
+
 use std::path::PathBuf;
 
 use starcore::chrome::overlay::{self, Anchor};
@@ -17,7 +20,7 @@ use crate::fold::places::LocationInfo;
 use crate::ui::panels::{elide_middle, fit, rgb, width_of};
 use crate::ui::theme::Theme;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum PlaceGroup {
     Bookmarks,
     Devices,
@@ -57,6 +60,8 @@ pub struct PlaceItem {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PlaceAction {
+    #[cfg(feature = "terminal-graphics")]
+    BookmarkHere,
     Consumed,
     Close,
     Quit,
@@ -96,6 +101,8 @@ enum Mode {
 
 #[derive(Debug)]
 pub struct Places {
+    #[cfg(feature = "terminal-graphics")]
+    dropdown: dropdown::Dropdown,
     items: Vec<PlaceItem>,
     search: TextInput,
     selected: usize,
@@ -123,6 +130,8 @@ const REMOVE_GAP: u16 = 3;
 impl Places {
     pub fn new(items: Vec<PlaceItem>) -> Self {
         Self {
+            #[cfg(feature = "terminal-graphics")]
+            dropdown: Default::default(),
             items,
             search: TextInput::single(),
             selected: 0,
@@ -203,6 +212,10 @@ impl Places {
     }
 
     pub fn handle(&mut self, key: KeyEvent) -> PlaceAction {
+        #[cfg(feature = "terminal-graphics")]
+        if let Some(action) = self.dropdown_key(key) {
+            return action;
+        }
         if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c') {
             return PlaceAction::Quit;
         }
@@ -641,13 +654,7 @@ pub fn rect(area: Rect) -> Rect {
     overlay::rect(area, (38, 108), 24, 9, Anchor::Centre)
 }
 
-fn render_details(area: Rect, buf: &mut Buffer, theme: &Theme, item: Option<&PlaceItem>) {
-    if area.width < 20 || area.height == 0 {
-        return;
-    }
-    let heading = Style::default().fg(rgb(theme.accent));
-    let body = Style::default().fg(rgb(theme.fg));
-    let dim = Style::default().fg(rgb(theme.dim));
+fn detail_lines(item: Option<&PlaceItem>) -> Vec<(&'static str, String)> {
     let mut lines: Vec<(&str, String)> = Vec::new();
     match item {
         Some(item) => {
@@ -681,6 +688,17 @@ fn render_details(area: Rect, buf: &mut Buffer, theme: &Theme, item: Option<&Pla
         }
         None => lines.push(("SELECTED PLACE", "Choose a drive to inspect".into())),
     }
+    lines
+}
+
+fn render_details(area: Rect, buf: &mut Buffer, theme: &Theme, item: Option<&PlaceItem>) {
+    if area.width < 20 || area.height == 0 {
+        return;
+    }
+    let heading = Style::default().fg(rgb(theme.accent));
+    let body = Style::default().fg(rgb(theme.fg));
+    let dim = Style::default().fg(rgb(theme.dim));
+    let lines = detail_lines(item);
     let mut y = area.y;
     for (line, (label, value)) in lines.into_iter().enumerate() {
         if y >= area.bottom() {
@@ -1162,6 +1180,44 @@ mod tests {
             })
             .collect::<Vec<_>>()
             .join("\n")
+    }
+
+    #[cfg(feature = "terminal-graphics")]
+    #[test]
+    fn dropdown_keeps_click_identity_and_requires_confirmation_after_refresh() {
+        use starcore::terminal_graphics::protocol::{Component, Scene, Viewport};
+        let draw = |places: &mut Places| {
+            let view = Viewport { width: 800, height: 480, columns: 100, rows: 30, generation: 1 };
+            let mut scene = Scene::from_buffer(&Buffer::empty(Rect::new(0, 0, 100, 30)), view, 0);
+            let theme = crate::ui::theme::tests_support::theme("playtronics");
+            places.mount_dropdown(&mut scene, theme.rack.desk().unwrap(), (8, 52));
+            scene.placements[0].validate(view).unwrap();
+            for component in &scene.components {
+                if let Component::Surface { surface, .. } = component {
+                    surface.validate().unwrap();
+                }
+            }
+        };
+        let mut places = sample();
+        draw(&mut places);
+        let mut changed = places.items.clone();
+        changed.swap(0, 1);
+        places.set_items(changed);
+        assert_eq!(
+            places.dropdown_pointer("down", 0, 60, 132),
+            Some(PlaceAction::Open("/home/user/projects".into()))
+        );
+        draw(&mut places);
+        places.dropdown_pointer("down", 0, 360, 132);
+        draw(&mut places);
+        places.handle(key(KeyCode::Down));
+        places.handle(key(KeyCode::Down));
+        assert_eq!(places.handle(key(KeyCode::Enter)), PlaceAction::Consumed);
+        assert!(matches!(places.mode, Mode::ConfirmRemove { .. }));
+        draw(&mut places);
+        assert_eq!(places.dropdown_pointer("down", 0, 80, 164), Some(PlaceAction::Consumed));
+        assert!(matches!(places.mode, Mode::Browse));
+        assert_eq!(places.items.len(), 7);
     }
 
     #[test]

@@ -986,6 +986,8 @@ impl App {
     fn place_action(&mut self, action: super::places::PlaceAction) {
         use super::places::PlaceAction;
         match action {
+            #[cfg(feature = "terminal-graphics")]
+            PlaceAction::BookmarkHere => self.open_places(true),
             PlaceAction::Consumed => {}
             PlaceAction::Quit => {
                 self.places = None;
@@ -2186,6 +2188,11 @@ impl App {
                 }
             }
         }
+        if let Some(places) = self.places.as_mut().filter(|_| !self.overlays.is_open()) {
+            let action = places.handle(k);
+            self.place_action(action);
+            return;
+        }
         if self.extension_editor_key(k) {
             return;
         }
@@ -2223,20 +2230,6 @@ impl App {
 
         if self.dnd.choice.is_some() && k.code == KeyCode::Esc && !self.overlays.is_open() {
             self.dnd_cancel_choice();
-            return;
-        }
-        if self.places.is_some()
-            && k.code == KeyCode::Char('c')
-            && k.modifiers
-                .contains(starcore::crossterm::event::KeyModifiers::CONTROL)
-        {
-            self.places = None;
-            self.act(Action::Quit);
-            return;
-        }
-        if let Some(places) = &mut self.places {
-            let action = places.handle(k);
-            self.place_action(action);
             return;
         }
         if self.view.search_active && k.code == KeyCode::Esc {
@@ -4439,6 +4432,13 @@ impl App {
         if let Some(places) = &mut self.places {
             self.bars.begin_frame();
             places.set_spinner(spinner);
+            #[cfg(feature = "terminal-graphics")]
+            if self.layout.outline
+                && self.graphical.as_ref().is_some_and(|g| g.supports_dropdown())
+            {
+                // The native menu owns its scroll window and paints over the intact base.
+                return;
+            }
             if let Some((x, y)) = places.render(regions.area, buf, &self.theme) {
                 reverse_cell(buf, regions.area, x, y);
             }
