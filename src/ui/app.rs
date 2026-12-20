@@ -4108,6 +4108,7 @@ impl App {
                 .is_some_and(|state| state.uses_pixel_layout());
             self.layout.desk = self.layout.native_rack && self.theme.rack.desk().is_some();
             self.layout.outline = self.layout.desk && self.theme.outline();
+            self.layout.cell_height = self.audio_cell_size.map_or(0, |(_, h)| h);
             if pixels && area.width >= layout::MIN_COLS + 4 && area.height >= layout::MIN_ROWS + 2 {
                 padding = (1, 0);
             }

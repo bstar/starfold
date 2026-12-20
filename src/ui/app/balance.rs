@@ -32,15 +32,26 @@ impl App {
                 .into_iter()
                 .chain(actions)
             {
-                let w = desk::width(label, FONT, false) + 36;
+                let w = desk::width(label, FONT, false) + if label == "Places" { 60 } else { 42 };
                 if x + w + if last { 182 } else { 0 } > end {
                     break;
                 }
                 let face = R::new(x, y, w, h);
-                let color = if label == "Places" { d.ink } else { d.mint() };
+                let color = if label == "Copy" || label == "Yank" {
+                    d.mint()
+                } else {
+                    d.ink
+                };
                 let top = y + (h - 14) / 2;
                 if label == "Places" {
-                    d.folder(&mut c.surface, x + 4, top);
+                    d.folder(&mut c.surface, x + 8, top);
+                    let a = x + w - 25;
+                    for i in 0..4 {
+                        for dx in [i, 6 - i] {
+                            c.surface
+                                .fill(R::new(a + dx, top + 6 + i, 1, 1), &rack::hex(d.dim), 0);
+                        }
+                    }
                     c.surface
                         .fill(R::new(x + w - 1, y + 3, 1, h - 6), &rack::hex(d.shadow), 0);
                 } else if label == "Copy" || label == "Yank" {
@@ -68,10 +79,10 @@ impl App {
                 }
                 desk::label(
                     &mut c.surface,
-                    R::new(x + 24, y, w - 24, h),
+                    R::new(x + 28, y, w - 28, h),
                     label,
                     color,
-                    FONT,
+                    14,
                     false,
                 );
                 c.hits.push((c.cells(face, c.rect.y, 2), hit));
@@ -81,24 +92,21 @@ impl App {
         if !last {
             return;
         }
-        let w = desk::width("Balance", FONT, false) + 26;
+
         let space = end.saturating_sub(x);
         let switch =
             desk::width("Single", FONT, false) + desk::width("Commander", FONT, false) + 100;
-        let switch = if space >= switch + w + 150 {
-            switch
-        } else {
-            72
-        };
+        let switch = if space >= switch + 115 { switch } else { 72 };
         let limit = end.saturating_sub(switch + 10);
-        let layout = if limit.saturating_sub(x) >= w + 102 {
-            w + 12
-        } else {
-            0
-        };
-        let field_w = limit.saturating_sub(x + layout).min(300);
+        let window = c
+            .surface
+            .width
+            .saturating_mul(if self.commander { 2 } else { 1 });
+        let field_w = limit
+            .saturating_sub(x)
+            .min(((u32::from(window) * 17 / 100) as u16).clamp(155, 320));
         if field_w >= 90 {
-            x = limit - layout - field_w;
+            x = limit - field_w;
             let r = R::new(x, y, field_w, h);
             let active = self.filter.is_some();
             c.surface
@@ -155,17 +163,6 @@ impl App {
             c.hits
                 .push((c.cells(r, c.rect.y, 2), RackHit::Action(Action::Filter)));
             x += field_w;
-        }
-        if layout > 0 {
-            c.push_button(
-                d,
-                R::new(limit - w, y, w, h),
-                "Balance",
-                RackHit::Action(Action::ToggleLayout),
-                false,
-                (c.rect.y, 2),
-            );
-            x = limit;
         }
         view_switch(c, d, menu, self.commander, x, end);
     }

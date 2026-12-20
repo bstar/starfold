@@ -193,7 +193,7 @@ pub fn split(body: Rect, depth: usize, fold_rows: u16) -> Split {
     let reserved_rows = match rows {
         Rows::Cells => 0,
         Rows::Rack => 4 - spare,
-        Rows::Balance => 1 - spare + u16::from(body.height >= 8),
+        Rows::Balance => 2 - spare,
         Rows::Desk => 1 - spare + strip,
     };
     let list = Rect {

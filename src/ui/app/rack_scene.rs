@@ -17,7 +17,7 @@ pub(super) enum RackHit {
     Operation(usize),
 }
 
-pub(super) const OUTLINE_MENU_HEIGHT: u32 = 44;
+pub(super) const OUTLINE_MENU_HEIGHT: u32 = 52;
 
 pub(super) fn pixel_bounds(
     rect: Rect,
@@ -639,6 +639,10 @@ impl App {
             .surface(c.target.width.max(1), c.target.height.max(1));
         let sidebar = regions.workspace_sidebar;
         let background = starcore::theme::Resolve::core(&self.theme).bg;
+        if self.layout.outline {
+            c.surface = Surface::new(c.target.width.max(1), c.target.height.max(1), rack::hex(p.frame))
+                .with_bundled_ui_text();
+        }
         if sidebar {
             c.surface.background = rack::hex(background);
         }
@@ -664,7 +668,20 @@ impl App {
                         continue;
                     };
                     let selected = *id == active;
-                    if sidebar {
+                    if self.layout.outline && r.width >= 54 && r.height >= 24 {
+                        use crate::ui::desk;
+                        let h = r.height.min(32);
+                        if selected {
+                            c.surface.fill(R::new(r.x+6, r.y+(r.height-h)/2, r.width-10, h),
+                                &rack::hex(p.frame.mix(p.foreground, 0.08)), 6);
+                        }
+                        let number = R::new(r.x+15, r.y+(r.height-20)/2, 24, 20);
+                        if selected { c.surface.fill(number, &rack::hex(p.accent), 4); }
+                        desk::label_centered(&mut c.surface, number, format!("{:02}", index+1),
+                            if selected { p.inset } else { p.accent }, 11, false);
+                        desk::label(&mut c.surface, R::new(r.x+46,r.y,r.width-54,r.height),
+                            &item.label, if selected { p.foreground } else { p.muted }, 14, false);
+                    } else if sidebar {
                         if selected {
                             // A quiet inset highlight leaves the sidebar on
                             // the application's background, without a panel face.
@@ -802,10 +819,8 @@ impl App {
                             false,
                         );
                     } else if self.layout.outline {
-                        let face = R::new(r.x + 3, r.y + 6, r.width.saturating_sub(6), r.height.saturating_sub(12));
-                        if let Some(d) = p.desk() {
-                            d.button(&mut c.surface, face, label, false);
-                        }
+                        crate::ui::desk::label_centered(&mut c.surface, r,
+                            if matches!(hit, Hit::New) { "+" } else { "···" }, p.muted, 17, false);
                     } else {
                         p.control(&mut c.surface, r, label, "workspace-control", false);
                     }

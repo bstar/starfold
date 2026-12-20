@@ -200,13 +200,13 @@ fn pixel_placements(
         .iter()
         .map(|r| {
             if *r == regions.status {
-                if r.height == 4 { 62 } else { status }
+                if r.height == 4 { 70 } else { status }
             } else if Some(*r) == regions.tabs {
                 // Comfortable label/control height without an extra outer top margin.
                 if r.height >= 5 {
                     r.height.saturating_mul(ch)
                 } else if outline {
-                    40
+                    48
                 } else {
                     28
                 }
@@ -272,9 +272,13 @@ fn pixel_placements(
                     && Some(*i) != player
             })
             .collect();
+        let weight = |i: usize| {
+            u32::from(sources[i].height - 3)
+                + if i == flexible { u32::from(regions.browser_spare) } else { 0 }
+        };
         let rows: u32 = grid
             .iter()
-            .map(|i| u32::from(sources[*i].height - 3))
+            .map(|i| weight(*i))
             .sum();
         let fixed: u32 = (0..sources.len())
             .filter(|i| !grid.contains(i))
@@ -283,7 +287,7 @@ fn pixel_placements(
             + gaps.iter().copied().map(u32::from).sum::<u32>()
             + u32::from(pad) * grid.len() as u32;
         // Reserve a stable toolbar height before distributing whole list rows.
-        let extra = if outline && grid.contains(&flexible) && area.height >= 360 { 42 } else { 0 };
+        let extra = if outline && grid.contains(&flexible) && area.height >= 360 { if regions.studio { 42 } else { 26 } } else { 0 };
         let room = u32::from(area.height).saturating_sub(fixed + extra);
         if rows > 0 && room / rows >= 12 {
             let unit = room / rows;
@@ -292,7 +296,7 @@ fn pixel_placements(
             // so leftover pixels stay in the lists, even in very tall windows.
             let mut row = 0;
             for i in &grid {
-                let count = u32::from(sources[*i].height - 3);
+                let count = weight(*i);
                 let pixels = if outline {
                     (row + count) * room / rows - row * room / rows
                 } else {
@@ -309,6 +313,19 @@ fn pixel_placements(
                 slack -= toolbar_room;
                 toolbar_room += extra as u16;
                 heights[flexible] += toolbar_room;
+            }
+            // Give whole 32px rows to the browser at the default split.
+            // Preview takes the rounding remainder. Explicit divider drags
+            // retain their independent terminal-row increments.
+            if regions.balance_default && grid.contains(&flexible)
+                && grid.contains(&(flexible+1)) && sources[flexible+1] == preview
+            {
+                let desired = u32::from(stack.height - 3) * 32 + u32::from(pad + toolbar_room);
+                let total = u32::from(heights[flexible]) + u32::from(heights[flexible+1]);
+                if desired + 160 <= total && desired.abs_diff(u32::from(heights[flexible])) <= 64 {
+                    heights[flexible] = desired as u16;
+                    heights[flexible+1] = (total - desired) as u16;
+                }
             }
             let count = gaps.len() as u16;
             for (i, g) in gaps.iter_mut().enumerate() {
@@ -405,6 +422,8 @@ fn pixel_placements(
                     || (regions.studio && p.source == regions.pane(0).into())
                 {
                     DESK_TITLE_GAP + toolbar_room
+                } else if outline && p.source == preview.into() && !regions.audio_active {
+                    26
                 } else {
                     DESK_TITLE_GAP
                 },
@@ -1083,6 +1102,13 @@ impl App {
             regions.rect_of(ModuleId::Preview),
             self.graphical.as_ref().unwrap().uses_pixel_layout(),
         );
+        // The live Kitty layer sits above chrome. Reclaim the transport
+        // rows when it fades and put them back before showing controls.
+        if self.layout.outline && !regions.studio && self.graphical.as_ref()
+            .is_some_and(|state| state.video.is_some() && !state.video_overlay_visible)
+        {
+            movie_body = video_body(regions.rect_of(ModuleId::Preview), true);
+        }
         let mut movie_zoom = 100;
         if self.layout.outline && !showing_details && !movie_body.is_empty() {
             if let Some(Preview::Video { poster, metadata, .. }) = self.view.preview.as_deref() {
@@ -1126,7 +1152,21 @@ impl App {
                     // Centre-crop only the embedded Playtronics preview. Fullscreen
                     // continues to present the entire frame.
                     let target = bounds(movie_body);
-                    let ratio = f64::from(target.width.max(1)) / f64::from(target.height.max(1)) / source;
+                    // Live Kitty layers round both edges inward to whole
+                    // terminal cells. Measure the crop on that same target.
+                    let v = scene.viewport;
+                    let extent = |start: u16, size: u16, pixels: u32, cells: u16| {
+                        let pitch = f64::from(pixels) / f64::from(cells.max(1));
+                        let first = (f64::from(start) / pitch).ceil();
+                        let last = ((f64::from(start) + f64::from(size)) / pitch).floor();
+                        ((last - first) * pitch).max(1.)
+                    };
+                    let ratio = if self.graphical.as_ref().unwrap().video.is_some() {
+                        extent(target.x, target.width, v.width, v.columns)
+                            / extent(target.y, target.height, v.height, v.rows) / source
+                    } else {
+                        f64::from(target.width.max(1)) / f64::from(target.height.max(1)) / source
+                    };
                     movie_zoom = (100. * ratio.max(1. / ratio)).ceil().clamp(100., 400.) as u16;
                 }
             }
@@ -3935,7 +3975,7 @@ impl App {
                 }
             }
         }
-        let visible = state.video_picker.is_some()
+        let visible = state.video_scrub.is_some() || state.video_picker.is_some()
             || state.video_subtitle_input.is_some()
             || state.video.as_ref().is_none_or(|v| v.paused || v.finished)
             || state
@@ -4292,6 +4332,13 @@ impl App {
         }
     }
     fn video_pointer(&mut self, action: &str, button: u8, x: u16, y: u16) -> bool {
+        if self.layout.outline && self.graphical.as_ref().is_some_and(|s| s.video.is_some())
+            && self.layout.last.as_ref().is_some_and(|r| !r.studio
+                && r.rect_of(ModuleId::Preview).contains((x,y).into()))
+            && matches!(action, "move" | "down" | "drag")
+        {
+            self.reveal_video_controls();
+        }
         if self.video_picker_pointer(action, button, x, y) {
             return true;
         }
@@ -4801,7 +4848,9 @@ impl App {
             return;
         };
         let full = self.graphical.as_ref().unwrap().video_fullscreen.is_some();
-        if full && !self.graphical.as_ref().unwrap().video_overlay_visible {
+        if (full || (self.layout.outline && !regions.studio))
+            && !self.graphical.as_ref().unwrap().video_overlay_visible
+        {
             let state = self.graphical.as_mut().unwrap();
             state.video_control_rect = None;
             state.video_timeline = None;
@@ -7289,6 +7338,39 @@ mod tests {
     }
 
     #[test]
+    fn balance_rows_keep_their_pitch_and_selection_when_preview_takes_focus() {
+        let mut cfg = Config::default();
+        cfg.ui.theme = "playtronics".into();
+        let (core, fake) = crate::ui::fake::handle(cfg.core());
+        let mut app = App::new(core, cfg, fake.home().join("config.toml"), None, Graphics::disabled());
+        app.enable_graphical();
+        let state = app.graphical.as_mut().unwrap();
+        state.pixel_layout = true;
+        state.skin_mode = true;
+        fake.pump();
+        app.tick();
+        for rows in [60, 48, 60] {
+            let viewport = Viewport { columns: 180, rows, width: 1440, height: 960, generation: rows.into() };
+            Controller::scene(&mut app, viewport);
+            app.layout.focus_set(ModuleId::Preview);
+            let scene = Controller::scene(&mut app, viewport);
+            let regions = app.layout.last.as_ref().unwrap();
+            let stack = regions.rect_of(ModuleId::Stack);
+            let preview = regions.rect_of(ModuleId::Preview);
+            let browser = scene.placements.iter().find(|p| p.source.y == stack.y).unwrap();
+            let pitch = browser.row_edge(6) - browser.row_edge(5);
+            assert!((28.0..=36.0).contains(&pitch), "{rows} terminal rows gave {pitch}px file rows");
+            assert!(scene.placements.iter().any(|p| p.source == preview.into() && p.target.width == 1440));
+            assert!(scene.components.iter().any(|component| matches!(component,
+                Component::Surface { rect, surface } if rect.y == stack.y &&
+                    surface.nodes.iter().any(|node| matches!(node,
+                        starcore::native_surface::Primitive::Text { text, .. } if text.starts_with("1 selected")
+                    ))
+            )));
+        }
+    }
+
+    #[test]
     fn outline_view_switch_selects_each_mode_without_toggling_the_current_one() {
         use super::rack_scene::RackHit;
         let mut cfg = Config::default();
@@ -7315,7 +7397,7 @@ mod tests {
                     let tab = placements.iter().find(|p| p.source == tabs.into()).unwrap().target;
                     let files = placements.iter().find(|p| p.source.y == stack.y).unwrap().target;
                     assert_eq!(tab.y + tab.height + 1, files.y);
-                    assert_eq!(tab.height, 40);
+                    assert_eq!(tab.height, 48);
                     if app.commander {
                         let right = placements.iter()
                             .find(|p| p.source == pane_rect(stack, 1).into()).unwrap().target;

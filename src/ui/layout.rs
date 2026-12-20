@@ -82,6 +82,10 @@ pub struct Regions {
     /// One rect per module, indexed by [`ModuleId::index`], in [`COLUMN`]
     /// order. Native rows occupy the browser width beside workspace navigation.
     modules: [Rect; 3],
+    /// Terminal rows traded for taller native file rows. Pixel allocation
+    /// and divider bounds retain the original height.
+    pub browser_spare: u16,
+    pub balance_default: bool,
     pub panes: panes::Layout<ModuleId>,
     pub status: Rect,
     pub tabs: Option<Rect>,
@@ -140,6 +144,7 @@ pub struct LayoutState {
     pub desk: bool,
     /// Outline keeps workspaces above both panes and gives Preview the full width.
     pub outline: bool,
+    pub cell_height: u16,
     pub studio: bool,
     /// Temporary expansion never overwrites the user's divider position.
     pub preview_expanded: bool,
@@ -180,6 +185,7 @@ impl LayoutState {
             native_rack: false,
             desk: false,
             outline: false,
+            cell_height: 0,
             studio: false,
             preview_expanded: false,
             audio_active: false,
@@ -297,7 +303,8 @@ impl LayoutState {
             let logical_height = body.height;
             let available = logical_height.saturating_sub(stack_floor + ops + gaps);
             let default_rows = if self.outline && !self.studio {
-                (u32::from(logical_height) * 55 / 100) as u16
+                let tall = u32::from(area.height) * u32::from(self.cell_height) > 1050;
+                (u32::from(logical_height) * if tall { 66 } else { 57 } / 100) as u16
             } else if self.outline {
                 logical_height / 2
             } else {
@@ -345,8 +352,18 @@ impl LayoutState {
                 self.finish(tree, body, area, status, tabs);
                 return self.last.as_ref();
             }
+            // Keep the Preview allocation in terminal rows. Only the file
+            // browser uses the study's 32px pitch, with one logical row per
+            // entry for scrolling, drag targets and keyboard navigation.
+            let balance_default = self.outline && self.cell_height > 0 && self.preview_open
+                && self.native_preview_rows.is_none() && !self.preview_expanded
+                && !self.editor_active && !self.audio_active && !has_work;
+            let browser_rows = if self.outline && self.cell_height > 0 {
+                let content = u32::from(stack_rows.saturating_sub(3)) * u32::from(self.cell_height);
+                ((content + 16) / 32 + 3).max(11).min(u32::from(stack_rows)) as u16
+            } else { stack_rows };
             let tree = Node::column(vec![
-                Node::pane(ModuleId::Stack).height(Size::fixed(stack_rows)),
+                Node::pane(ModuleId::Stack).height(Size::fixed(browser_rows)),
                 preview,
                 operations,
             ])
@@ -355,9 +372,13 @@ impl LayoutState {
                 body.x,
                 body.y,
                 body.width,
-                stack_rows + preview_rows + ops + gaps,
+                browser_rows + preview_rows + ops + gaps,
             );
             self.finish(tree, logical_body, area, status, tabs);
+            if let Some(regions) = &mut self.last {
+                regions.browser_spare = stack_rows.saturating_sub(browser_rows);
+                regions.balance_default = balance_default;
+            }
             return self.last.as_ref();
         }
 
@@ -471,6 +492,8 @@ impl LayoutState {
             area,
             studio: modules[ModuleId::Preview.index()].x > modules[ModuleId::Stack.index()].x && self.studio,
             modules,
+            browser_spare: 0,
+            balance_default: false,
             panes,
             status,
             audio_active: self.audio_active && self.preview_open,
@@ -497,6 +520,7 @@ impl LayoutState {
             regions
                 .rect_of(ModuleId::Stack)
                 .height
+                .saturating_add(regions.browser_spare)
                 .saturating_sub(floor),
         );
         self.preview_resize = Some(
