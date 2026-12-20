@@ -883,18 +883,30 @@ impl App {
                 }
                 if view.focused {
                     let h = tall.min(17);
-                    c.surface.fill(R::new(left+5, tool_y+(tall-h)/2, 3, h), &rack::hex(d.title), 2);
+                    c.surface.fill(R::new(5, tool_y+(tall-h)/2, 3, h), &rack::hex(d.title), 2);
                 }
-                let up = R::new(left + 4, tool_y, 30, tall);
-                desk::label_centered(&mut c.surface, up, "↑", d.ink, FONT, true);
-                c.hits.push((c.cells(up, tool_rows.0, tool_rows.1), RackHit::Pane(pane, Action::Pop)));
+                let up = R::new(4, tool_y, balance::LABEL_X - 8, tall);
                 if tall >= 14 {
-                    d.folder(&mut c.surface, left + 38, tool_y + (tall - 14) / 2);
+                    let x = balance::ICON_X;
+                    let y = tool_y + (tall - 14) / 2;
+                    d.folder(&mut c.surface, x, y);
+                    // Draw the parent arrow inside the folder's 12×8 opening.
+                    let ink = rack::hex(d.folder);
+                    c.surface.fill(R::new(x + 8, y + 6, 1, 6), &ink, 0);
+                    for i in 1..=2 {
+                        for dx in [8 - i, 8 + i] {
+                            c.surface.fill(R::new(x + dx, y + 6 + i, 1, 1), &ink, 0);
+                        }
+                    }
+                } else {
+                    desk::label_centered(&mut c.surface, up, "↑", d.ink, FONT, true);
                 }
+                c.hits.push((c.cells(up, tool_rows.0, tool_rows.1), RackHit::Pane(pane, Action::Pop)));
                 if w > 0 {
                     desk::label_right(&mut c.surface, R::new(right-w-PAD, tool_y, w, tall), count, d.dim, SMALL, false);
                 }
-                R::new(left + 54, tool_y, available.saturating_sub(54+w+PAD), tall)
+                let start = balance::LABEL_X - (PAD - 2);
+                R::new(start, tool_y, right.saturating_sub(start + w + PAD), tall)
             } else if d.outline() {
                 let nav: Vec<_> = nav.into_iter().map(|(name, action)| {
                     (name, RackHit::Pane(pane, action), wide(name).min(available))
@@ -1102,10 +1114,7 @@ impl App {
             ));
 
             let available = x1.saturating_sub(x0);
-            let pad = if balance { 16 } else { PAD };
-            if balance {
-                c.surface.fill(R::new(0, head_y, c.surface.width, 1), &rack::hex(d.shadow), 0);
-            }
+            let pad = if balance { balance::ICON_X } else { PAD };
             let size_width = if available >= 260 { 96 } else { 0 };
             let time_width = if available >= 520 { 96 } else { 0 };
             let kind_width = if available >= 380 { 72 } else { 0 };

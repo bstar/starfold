@@ -2,6 +2,11 @@
 //! the active selection, even when the pointer is over the other pane.
 use super::*;
 
+// One gutter for Places, the parent folder and the file list, independent
+// of Kitty's cell width.
+pub(super) const ICON_X: u16 = 16;
+pub(super) const LABEL_X: u16 = ICON_X + 24;
+
 impl App {
     pub(super) fn balance_toolbar(&self, c: &mut Canvas<'_>, d: &Desk, menu: u16, pane: usize) {
         let (mut x, end) = c.sides();
@@ -44,8 +49,8 @@ impl App {
                 };
                 let top = y + (h - 14) / 2;
                 if label == "Places" {
-                    d.folder(&mut c.surface, x + 8, top);
-                    let a = x + w - 25;
+                    d.folder(&mut c.surface, ICON_X, top);
+                    let a = x + w - 19;
                     for i in 0..4 {
                         for dx in [i, 6 - i] {
                             c.surface
@@ -77,9 +82,10 @@ impl App {
                         true,
                     );
                 }
+                let label_x = if label == "Places" { LABEL_X } else { x + 28 };
                 desk::label(
                     &mut c.surface,
-                    R::new(x + 28, y, w - 28, h),
+                    R::new(label_x, y, (x + w).saturating_sub(label_x), h),
                     label,
                     color,
                     14,
