@@ -27,8 +27,7 @@ pub(crate) const WORD_HIT: &str = "word:";
 
 /// A pane's title strip, however tall its row is.
 const STRIP: u16 = 24;
-/// The footer field that holds the renderer's GPU/CPU badge, filled with the
-/// badge's own colour so the two read as one dark well.
+/// Space reserved for the local renderer's CPU/GPU indicator.
 const BADGE: u16 = 56;
 /// STAR/CORE's badge colour.
 const BADGE_FILL: starcore::theme::color::Rgb = starcore::theme::color::Rgb {
@@ -1558,23 +1557,28 @@ impl App {
         let span = |tail: &[(String, Option<RackHit>)]| -> u16 {
             tail.iter().map(|(text, _)| wide(text) + 3).sum()
         };
-        // The last field ends a margin short of the window's edge. It is the
-        // renderer's: STAR/CORE seats its GPU/CPU badge in it instead of
-        // painting the badge over the corner of whatever field is there.
+        // CORE draws the live renderer indicator after compositing the frame.
         let edge = width.saturating_sub(PAD - 3);
         let badge = R::new(edge.saturating_sub(BADGE + 3), y, BADGE, tall);
         let seated = tall >= 18 && x + 160 + BADGE + 3 <= edge;
         let mut end = if seated { badge.x } else { edge };
         if seated {
-            d.sink(&mut c.surface, badge, BADGE_FILL);
-            // The badge is drawn at the right of a 52 px slot; this one puts
-            // its dot and letters in the middle of the field.
-            scene.indicator = Some(starcore::native_surface::PixelRect {
-                x: c.target.x + badge.x + 11,
-                y: c.target.y + badge.y,
-                width: 52,
-                height: badge.height,
-            });
+            if d.outline() {
+                // Separate passive status from the clickable footer controls.
+                // Leave the footer face visible around CORE's own label.
+                let divider = R::new(badge.x, y + (tall - 14) / 2, 1, 14);
+                c.surface.fill(divider, &rack::hex(d.shadow), 0);
+                end = badge.x.saturating_sub(SPACE);
+            } else {
+                d.sink(&mut c.surface, badge, BADGE_FILL);
+            }
+            // CORE right-aligns the dot and label inside a 52 px slot.
+            scene.indicator = Some(R::new(
+                c.target.x + badge.x + 11,
+                c.target.y + badge.y,
+                52,
+                badge.height,
+            ));
         }
         // Stay reachable even when Operations is folded or a note covers progress.
         // Capture the painted operation so a late click cannot stop its successor.
