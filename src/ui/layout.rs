@@ -55,6 +55,8 @@ pub const MIN_COLS: u16 = 60;
 /// words sit on, and one row of content. A module with no content row is a
 /// box with a title.
 pub const COLLAPSED_ROWS: u16 = 2 + header::ROWS + 1;
+const MIN_RESIZE_ROWS: u16 = 2;
+pub const BALANCE_ROW_PX: u16 = 32;
 
 /// The fewest rows the active level's listing is worth drawing at.
 pub const LIST_ROWS_MIN: u16 = 7;
@@ -85,7 +87,9 @@ pub struct Regions {
     /// Terminal rows traded for taller native file rows. Pixel allocation
     /// and divider bounds retain the original height.
     pub browser_spare: u16,
-    pub balance_default: bool,
+    /// Largest file grid reachable by dragging this split, independent of
+    /// its current position. Used to choose one pitch for the whole drag.
+    pub balance_max_rows: Option<u16>,
     pub panes: panes::Layout<ModuleId>,
     pub status: Rect,
     pub tabs: Option<Rect>,
@@ -355,13 +359,20 @@ impl LayoutState {
             // Keep the Preview allocation in terminal rows. Only the file
             // browser uses the study's 32px pitch, with one logical row per
             // entry for scrolling, drag targets and keyboard navigation.
-            let balance_default = self.outline && self.cell_height > 0 && self.preview_open
-                && self.native_preview_rows.is_none() && !self.preview_expanded
-                && !self.editor_active && !self.audio_active && !has_work;
-            let browser_rows = if self.outline && self.cell_height > 0 {
-                let content = u32::from(stack_rows.saturating_sub(3)) * u32::from(self.cell_height);
-                ((content + 16) / 32 + 3).max(11).min(u32::from(stack_rows)) as u16
-            } else { stack_rows };
+            let browser_height = |rows: u16| {
+                if !self.outline || self.cell_height == 0 {
+                    return rows;
+                }
+                let content = u32::from(rows.saturating_sub(3)) * u32::from(self.cell_height);
+                let pitch = u32::from(BALANCE_ROW_PX);
+                ((content + pitch / 2) / pitch + 3).max(11).min(u32::from(rows)) as u16
+            };
+            let browser_rows = browser_height(stack_rows);
+            let balance_max_rows = (self.outline && self.cell_height > 0 && self.preview_open
+                && !self.editor_active && !self.audio_active).then(|| {
+                let smallest_preview = collapsed_rows + MIN_RESIZE_ROWS;
+                browser_height(stack_rows + preview_rows.saturating_sub(smallest_preview))
+            });
             let tree = Node::column(vec![
                 Node::pane(ModuleId::Stack).height(Size::fixed(browser_rows)),
                 preview,
@@ -377,7 +388,7 @@ impl LayoutState {
             self.finish(tree, logical_body, area, status, tabs);
             if let Some(regions) = &mut self.last {
                 regions.browser_spare = stack_rows.saturating_sub(browser_rows);
-                regions.balance_default = balance_default;
+                regions.balance_max_rows = balance_max_rows;
             }
             return self.last.as_ref();
         }
@@ -493,7 +504,7 @@ impl LayoutState {
             studio: modules[ModuleId::Preview.index()].x > modules[ModuleId::Stack.index()].x && self.studio,
             modules,
             browser_spare: 0,
-            balance_default: false,
+            balance_max_rows: None,
             panes,
             status,
             audio_active: self.audio_active && self.preview_open,
@@ -524,7 +535,7 @@ impl LayoutState {
                 .saturating_sub(floor),
         );
         self.preview_resize = Some(
-            ResizeCapture::new(y, rows, 2, max_rows, ResizeEdge::Leading)
+            ResizeCapture::new(y, rows, MIN_RESIZE_ROWS, max_rows, ResizeEdge::Leading)
                 .step(row_pixels.clamp(1, i32::from(u16::MAX)) as u16),
         );
         true

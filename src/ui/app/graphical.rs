@@ -314,17 +314,22 @@ fn pixel_placements(
                 toolbar_room += extra as u16;
                 heights[flexible] += toolbar_room;
             }
-            // Give whole 32px rows to the browser at the default split.
-            // Preview takes the rounding remainder. Explicit divider drags
-            // retain their independent terminal-row increments.
-            if regions.balance_default && grid.contains(&flexible)
-                && grid.contains(&(flexible+1)) && sources[flexible+1] == preview
-            {
-                let desired = u32::from(stack.height - 3) * 32 + u32::from(pad + toolbar_room);
-                let total = u32::from(heights[flexible]) + u32::from(heights[flexible+1]);
-                if desired + 160 <= total && desired.abs_diff(u32::from(heights[flexible])) <= 64 {
-                    heights[flexible] = desired as u16;
-                    heights[flexible+1] = (total - desired) as u16;
+            // Balance changes the number of file rows, never their scale.
+            // Reserve a usable Preview even at the bottom of the drag. Small
+            // windows choose a tighter pitch once, using the largest file grid.
+            if let Some(max_rows) = regions.balance_max_rows.filter(|_| {
+                grid.contains(&flexible)
+                    && grid.contains(&(flexible + 1))
+                    && sources[flexible + 1] == preview
+            }) {
+                let total = heights[flexible] + heights[flexible + 1];
+                let chrome = pad + toolbar_room;
+                const MIN_PREVIEW_PX: u16 = 80;
+                let pitch = (total.saturating_sub(chrome + MIN_PREVIEW_PX) / (max_rows - 3))
+                    .min(layout::BALANCE_ROW_PX);
+                if pitch >= 12 {
+                    heights[flexible] = chrome + (stack.height - 3) * pitch;
+                    heights[flexible + 1] = total - heights[flexible];
                 }
             }
             let count = gaps.len() as u16;
@@ -7391,6 +7396,43 @@ mod tests {
             assert!(app.overlays.is_open());
             assert!(app.core.state().queue.is_empty());
             app.overlays.close();
+        }
+    }
+
+    #[test]
+    fn balance_commander_resize_keeps_both_file_grids_stationary() {
+        let mut cfg = Config::default();
+        cfg.ui.theme = "playtronics".into();
+        let (core, fake) = crate::ui::fake::handle(cfg.core());
+        let mut app = App::new(core, cfg, fake.home().join("config.toml"), None, Graphics::disabled());
+        app.enable_graphical();
+        app.graphical.as_mut().unwrap().pixel_layout = true;
+        app.act(Action::ToggleView);
+        fake.pump();
+        app.tick();
+        assert!(app.commander);
+        for (rows, height) in [(60, 960), (48, 960), (108, 1728), (36, 576)] {
+            let viewport = Viewport { columns: 180, rows, width: 1440, height, generation: rows.into() };
+            let mut edges = None;
+            let mut bounds = (u16::MAX, 0);
+            for requested in std::iter::once(None).chain((2..rows).map(Some)) {
+                app.layout.native_preview_rows = requested;
+                let scene = Controller::scene(&mut app, viewport);
+                let regions = app.layout.last.as_ref().unwrap();
+                let preview = regions.rect_of(ModuleId::Preview);
+                let split = scene.placements.iter().find(|p| p.source == preview.into()).unwrap();
+                bounds = (bounds.0.min(split.target.y), bounds.1.max(split.target.y));
+                let _chrome = starcore::chrome::frame::padding_scope(true);
+                for pane in 0..2 {
+                    let rect = regions.pane(pane);
+                    let p = scene.placements.iter().find(|p| p.source == rect.into()).unwrap();
+                    let top = [1, 2, 3, 4, 5, 6, 7, 8].map(|r| p.row_edge(r));
+                    assert_eq!(*edges.get_or_insert(top), top, "{rows} {requested:?} pane {pane}");
+                    assert_eq!(top[7] - top[6], 32.0);
+                    assert_eq!(p.target.y + p.target.height + crate::ui::desk::GUTTER, split.target.y);
+                }
+            }
+            assert!(bounds.1 > bounds.0);
         }
     }
 
