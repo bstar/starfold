@@ -147,21 +147,21 @@ fn swap_control(c: &mut Canvas<'_>, d: &Desk, menu: u16, center: i32, hovered: b
         R::new(start as u16, y, (end - start) as u16, h)
     };
     let mid = menu / 2;
-    let amber = starcore::theme::color::Rgb::new(255, 190, 97);
-    let ink = rack::hex(if hovered { amber } else { amber.mix(d.face, 0.26) });
+    let rose = starcore::theme::color::Rgb::new(245, 179, 199);
+    let ink = rack::hex(if hovered { rose } else { rose.mix(d.face, 0.20) });
     if hovered {
-        let bg = rack::hex(d.face.mix(amber, 0.16));
+        let bg = rack::hex(d.face.mix(rose, 0.16));
         let h = (menu - 8).min(32);
         for dy in 0..h {
             let inset = match dy.min(h - dy - 1) { 0 => 4, 1 => 2, 2 | 3 => 1, _ => 0 };
             c.surface.fill(strip(-18 + inset, mid - h / 2 + dy, 37 - 2 * inset, 1), &bg, 0);
         }
     }
-    for (y, direction) in [(mid - 4, 1), (mid + 4, -1)] {
-        c.surface.fill(strip(-9, y, 19, 2), &ink, 0);
-        for i in 1..=4 {
+    for (y, direction) in [(mid - 4, 1), (mid + 3, -1)] {
+        c.surface.fill(strip(-8, y, 17, 2), &ink, 0);
+        for i in 1..=3 {
             for row in [y - i, y + i] {
-                let tip = strip(direction * (8 - i32::from(i)) - i32::from(direction < 0), row, 2, 2);
+                let tip = strip(direction * (7 - i32::from(i)) - i32::from(direction < 0), row, 2, 2);
                 if tip.width > 0 {
                     c.surface.fill(tip, &ink, 1);
                 }
