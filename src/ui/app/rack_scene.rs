@@ -11,6 +11,7 @@ pub(super) use desk_scene::{scroller as desk_scroller, tree as desk_tree, WORD_H
 pub(super) enum RackHit {
     Action(Action),
     View(bool),
+    SwapPanes,
     Transfer(OpKind),
     Word(panels::Word),
     Pane(usize, Action),
@@ -596,6 +597,23 @@ impl App {
                     sources,
                     destination: self.panes[1 - self.active_pane].dir.clone(),
                 });
+                self.repaint = true;
+            }
+            RackHit::SwapPanes => {
+                if !self.commander {
+                    return;
+                }
+                self.core.send(Command::SwapPanes);
+                self.scroll = self.scroll.drain().map(|((stack, frame), offset)| {
+                    let stack = if stack == 0 { 0 } else { 3 - stack };
+                    ((stack, frame), offset)
+                }).collect();
+                self.row_stamps.swap(1, 2);
+                self.panes.swap(0, 1);
+                if let Some((_, pane, true)) = &mut self.audio_focus_origin {
+                    *pane = 1 - *pane;
+                }
+                self.refresh();
                 self.repaint = true;
             }
             RackHit::View(commander) => {

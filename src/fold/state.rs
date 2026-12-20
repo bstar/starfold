@@ -527,6 +527,23 @@ fn apply_command(state: &mut State, command: Command) -> Effects {
                 false,
             )
         }
+        Command::SwapPanes => {
+            if !state.commander || state.search.is_some() {
+                return Effects::default();
+            }
+            // The same stack stays active, so its live selection and preview
+            // stay in place. Only the parked selections change slots.
+            state.commander_pane = 1 - state.commander_pane;
+            state.pane_sorts.swap(0, 1);
+            state.parked_selections.swap(1, 2);
+            let tab = state.tabs.active_mut();
+            tab.stacks.swap(1, 2);
+            tab.active_stack = state.commander_pane + 1;
+            Effects {
+                jobs: vec![],
+                events: vec![Event::Stack],
+            }
+        }
         Command::FocusPane(pane) => {
             if !state.commander || pane > 1 {
                 return Effects::default();
@@ -3867,6 +3884,7 @@ mod tests {
         );
         assert_eq!(visible(&state, 1), ["apple.txt"]);
         assert_eq!(visible(&state, 2).len(), 3);
+        apply(&mut state, Change::Command(Command::ToggleMark));
         apply(&mut state, Change::Command(Command::FocusPane(1)));
         assert_eq!(state.active_sort(), SortOrder::default());
         apply(
@@ -3881,6 +3899,17 @@ mod tests {
             visible(&state, 2),
             ["apple.txt", "banana.txt", "cherry.txt"]
         );
+        let banana = std::path::Path::new("/home/banana.txt");
+        apply(&mut state, Change::Command(Command::ToggleMarkPath(banana.into())));
+        let sorts = state.pane_sorts;
+        apply(&mut state, Change::Command(Command::SwapPanes));
+        assert!(state.selection_for_stack(1).is_marked(banana));
+        assert!(state.selection_for_stack(2).is_marked(std::path::Path::new("/home/apple.txt")));
+        assert!(!state.selection_for_stack(2).is_marked(banana));
+        assert_eq!(state.commander_pane, 0);
+        assert_eq!(state.pane_sorts, [sorts[1], sorts[0]]);
+        assert_eq!(visible(&state, 2), ["apple.txt"]);
+        apply(&mut state, Change::Command(Command::SwapPanes));
 
         apply(&mut state, Change::Command(Command::FocusPane(0)));
         apply(&mut state, Change::Command(Command::ClearFilter));

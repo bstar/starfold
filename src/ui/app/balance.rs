@@ -105,6 +105,9 @@ impl App {
             return;
         }
 
+        if self.commander {
+            x = swap_control(c, d, menu, x, end);
+        }
         let space = end.saturating_sub(x);
         let switch =
             desk::width("Single", FONT, false) + desk::width("Commander", FONT, false) + 100;

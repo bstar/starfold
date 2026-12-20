@@ -101,6 +101,7 @@ pub enum Command {
     RestoreTabs(Vec<crate::session::TabSession>, usize),
     ToggleView,
     FocusPane(usize),
+    SwapPanes,
     RestoreCommander {
         dirs: [PathBuf; 2],
         active: usize,

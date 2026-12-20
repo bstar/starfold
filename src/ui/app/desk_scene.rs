@@ -136,6 +136,27 @@ fn menu_height(placements: &[Placement], pane: Rect, cell: (u16, u16)) -> u16 {
 
 type Placement = starcore::terminal_graphics::placement::Placement;
 
+/// Opposing arrows at the pane divider, with a full toolbar hit area.
+fn swap_control(c: &mut Canvas<'_>, d: &Desk, menu: u16, x: u16, end: u16) -> u16 {
+    if menu < 26 || end.saturating_sub(x) < 124 {
+        return x;
+    }
+    let mid = menu / 2;
+    let ink = rack::hex(d.title);
+    for (y, right) in [(mid - 4, true), (mid + 4, false)] {
+        c.surface.fill(R::new(x + 9, y, 18, 2), &ink, 1);
+        for i in 1..=4 {
+            let tip = if right { x + 25 - i } else { x + 9 + i };
+            for row in [y - i, y + i] {
+                c.surface.fill(R::new(tip, row, 2, 2), &ink, 1);
+            }
+        }
+    }
+    let hit = c.cells(R::new(x, 0, 36, menu), c.rect.y, 2);
+    c.hits.push((hit, RackHit::SwapPanes));
+    x + 44
+}
+
 /// The two segments share a single track. Snap their common edge to one
 /// controller column so the selected segment never steals its neighbor's hit.
 fn view_switch(c: &mut Canvas<'_>, d: &Desk, menu: u16, commander: bool, start: u16, end: u16) {
@@ -732,7 +753,10 @@ impl App {
                 let start = if pane == 0 {
                     ["Places", "Filter", "Actions"].iter().map(|s| desk::width(s, FONT, false) + 28).sum::<u16>() + 16
                 } else { PAD };
-                let mut start = start;
+                let pane_end = c.sides().1;
+                let mut start = if self.commander {
+                    swap_control(&mut c, &d, menu, start, pane_end)
+                } else { start };
                 let label = if self.layout.studio { "Studio" } else { "Balance" };
                 let width = desk::width("Balance", FONT, false) + 30;
                 let reserved = desk::width("Help", FONT, false) + 24 + 72 + 12;

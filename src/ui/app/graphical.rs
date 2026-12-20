@@ -2365,6 +2365,7 @@ impl App {
             match hit {
                 RackHit::Action(action) => action.hash(&mut targets),
                 RackHit::Transfer(kind) => std::mem::discriminant(kind).hash(&mut targets),
+                RackHit::SwapPanes => {}
                 RackHit::View(commander) => commander.hash(&mut targets),
                 RackHit::Word(word) => std::mem::discriminant(word).hash(&mut targets),
                 RackHit::Pane(pane, action) => (pane, action).hash(&mut targets),
@@ -7471,6 +7472,18 @@ mod tests {
         app.focus_pane(1);
         fake.pump();
         app.tick();
+        let left = app.panes[0].dir.clone();
+        let right = app.panes[1].dir.clone();
+        for active in [0, 1] {
+            Controller::scene(&mut app, viewport);
+            let rect = app.graphical.as_ref().unwrap().rack_hits.iter()
+                .find(|(_, hit)| matches!(hit, RackHit::SwapPanes)).unwrap().0;
+            app.graphical_pointer("down", 0, rect.x + rect.width / 2, rect.y, 0);
+            assert_eq!(app.active_pane, active);
+            assert_eq!(app.panes[active].dir, right);
+            assert_eq!(app.panes[1 - active].dir, left);
+            assert!(app.core.state().queue.is_empty());
+        }
         for kind in [OpKind::Copy, OpKind::Move] {
             Controller::scene(&mut app, viewport);
             let rect = app.graphical.as_ref().unwrap().rack_hits.iter()
