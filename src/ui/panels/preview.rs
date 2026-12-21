@@ -378,7 +378,7 @@ pub fn render(
             }
             if let Some(image) = &d.image {
                 if d.kind == "Movie details" {
-                    draw_meta(body, buf, v.theme, "IMDb · Movie details");
+                    draw_meta(body, buf, v.theme, "Movie details");
                     let (poster, details) = movie_card_rects(below_meta(body));
                     let placement =
                         render_image(poster, buf, v, image, image.width(), image.height(), "");

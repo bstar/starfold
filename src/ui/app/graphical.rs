@@ -3649,7 +3649,16 @@ impl App {
             return None;
         }
         match self.view.preview.as_deref()? {
-            Preview::Video { metadata, .. } => Some(Preview::Document((**metadata).clone())),
+            Preview::Video { metadata, poster, .. } => {
+                let mut details = (**metadata).clone();
+                // The video provider already decoded a frame. Artwork lookup
+                // is optional and may be disabled, offline or have no match.
+                details.image.get_or_insert_with(|| Arc::clone(&poster.pixels));
+                if !state.can_play_video() {
+                    details.notice = Some("Playback unavailable in this viewer".into());
+                }
+                Some(Preview::Document(details))
+            }
             _ => None,
         }
     }
@@ -8061,6 +8070,52 @@ mod tests {
             .nodes
             .iter()
             .any(|n| matches!(n, Primitive::Text { text, .. } if text == "three")));
+    }
+
+    #[test]
+    fn movie_without_artwork_keeps_decoded_frame_on_preview_only_viewers() {
+        let mut cfg = Config::default();
+        cfg.ui.theme = "playtronics".into();
+        let (core, fake) = crate::ui::fake::handle(cfg.core());
+        let mut app = App::new(core, cfg, fake.home().join("config.toml"), None, Graphics::disabled());
+        fake.pump();
+        app.refresh();
+        app.enable_graphical();
+        let state = app.graphical.as_mut().unwrap();
+        state.pixel_layout = true;
+        state.list_pages = true;
+        state.video_capable = false;
+        let pixels = Arc::new(RgbaImage::from_pixel(160, 90, starcore::image::Rgba([7, 230, 9, 255])));
+        let mut metadata = crate::fold::preview::model::Document::new("Movie details");
+        metadata.field("Title", "Local recording");
+        metadata.notice = Some("Enter to play in Preview".into());
+        let metadata = Arc::new(metadata);
+        app.view.preview = Some(Arc::new(Preview::Video {
+            metadata: Arc::clone(&metadata),
+            path: fake.home().join("recording.mp4"),
+            extension: None,
+            poster: starcore::media::Poster {
+                pixels: Arc::clone(&pixels), duration: 3., width: 320, height: 180, audio: false,
+            },
+        }));
+        let Some(Preview::Document(card)) = app.movie_details_preview() else { panic!() };
+        assert!(Arc::ptr_eq(card.image.as_ref().unwrap(), &pixels));
+        assert_eq!(card.notice.as_deref(), Some("Playback unavailable in this viewer"));
+        assert!(metadata.image.is_none());
+        assert!(app.video_words().is_none());
+        let viewport = Viewport { columns: 142, rows: 106, width: 1425, height: 2124, generation: 1 };
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let scene = Controller::scene(&mut app, viewport);
+            if scene.components.iter().any(|c| matches!(c, Component::Image { png: Some(_), .. })) {
+                break;
+            }
+            assert!(Instant::now() < deadline, "missing poster asset");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        app.graphical.as_mut().unwrap().video_capable = true;
+        let Some(Preview::Document(card)) = app.movie_details_preview() else { panic!() };
+        assert_eq!(card.notice.as_deref(), Some("Enter to play in Preview"));
     }
 
     #[test]
