@@ -113,9 +113,9 @@ STAR/VAULT uses this interface for its backup-aware file selector.
   preview, marks and file actions. Escape cancels a scan or closes results;
   closing restores the original directory and cursor.
 - **Balance and Studio.** Press `Shift+V` in cells mode or Playtronics to
-  move Preview between the bottom and the right. Studio stacks Commander
-  folders on the left. Each tab keeps its preference. Narrow or short windows
-  temporarily use Balance, as does the embedded audio player.
+  switch presets. Preview stays below the file list and spans both Commander
+  panes, including after resizing. Drag its top divider to adjust the height.
+  Each tab keeps its preference.
 - **Commander view and Places.** Press `v` for two independently browsable
   panes. `b` opens searchable bookmarks, mounted devices, network locations,
   Home and Root; selected drives show capacity and identifying details.

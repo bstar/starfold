@@ -48,12 +48,12 @@ at its original physical size rather than stretched through the preview pane;
 helpers advertising `native_pixels_v1` receive the exact allocation and precise
 surface-local pointer coordinates. Older helpers retain whole-cell sizing.
 
-Roomy windows place Preview and Operations beside each other below the browser.
-Narrow or short windows stack them; embedded audio, the editor and expanded
-movies retain a full-width Preview. Commander has independent pane headers,
-labeled file columns and pane-specific actions. Image inspection places the
-preview beside cached metadata. Operations keeps transfer estimates and its
-ordinary queue. Cell presentation retains its established layout and palette.
+Preview occupies the full browser width below the file list in both graphical
+and cell presentations, including in a narrow dock. Commander shares one
+Preview below its independent file panes. Resizing, expanding Preview and
+switching presets keep that arrangement. Drag the top divider to adjust
+Preview height. Operations appears below Preview and keeps its transfer
+estimates and queue.
 
 The [earlier rack study](graphical/treatments/README.md) and its
 [Classic](graphical/treatments/native-classic.png),
