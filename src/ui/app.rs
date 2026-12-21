@@ -3199,7 +3199,6 @@ impl App {
             }
             return;
         } else if self.layout.preview_open
-            && !regions.studio
             && kind == MouseEventKind::Down(MouseButton::Left)
             && !modal
             && self.bars.held().is_none()
@@ -6381,11 +6380,15 @@ mod tests {
             let area = Rect::new(0, 0, width, 48);
             app.draw(area, &mut Buffer::empty(area));
             let r = app.layout.last.as_ref().unwrap().clone();
+            let preview = r.rect_of(ModuleId::Preview);
+            assert!(preview.y >= r.pane(0).bottom());
+            assert_eq!(preview.x, r.pane(0).x);
+            assert_eq!(preview.right(), r.pane(1).right());
             assert_eq!(r.studio, width == 140);
             assert!(app.layout.studio);
             if r.studio {
-                assert!(r.pane(0).bottom() < r.pane(1).y);
-                assert!(r.pane(0).right() < r.rect_of(ModuleId::Preview).x);
+                assert_eq!(r.pane(0).y, r.pane(1).y);
+                assert!(r.pane(0).right() <= r.pane(1).x);
                 for i in [1, 0] {
                     let list = panels::stack::split(header::body(r.pane(i)), 0, 0).list;
                     app.mouse(mouse(MouseEventKind::Down(MouseButton::Left), list.x + 4, list.y));

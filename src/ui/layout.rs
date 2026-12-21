@@ -109,15 +109,7 @@ impl Regions {
         if let Some(active) = self.compact_pane {
             return if active == index { stack } else { Rect::default() };
         }
-        if !self.studio {
-            return pane_rect(stack, index);
-        }
-        let top = stack.height.saturating_sub(1) / 2;
-        if index == 0 {
-            Rect { height: top, ..stack }
-        } else {
-            Rect { y: stack.y + top + 1, height: stack.height - top - 1, ..stack }
-        }
+        pane_rect(stack, index)
     }
 
     pub fn pane_at(&self, x: u16, y: u16) -> usize {
@@ -157,7 +149,7 @@ pub struct LayoutState {
     /// Pixel presentation reserves extra vertical padding for tabs.
     pub tab_rows: u16,
     pub workspace_sidebar: bool,
-    /// Native rack layout uses a shared lower deck on roomy viewports.
+    /// Native rack layout uses full-width rows for Preview and Operations.
     pub native_rack: bool,
     /// A period desktop keeps its own layout down to the smallest window it
     /// can draw, rather than changing to the compact one on the way there.
@@ -171,7 +163,6 @@ pub struct LayoutState {
     adaptive_slot: Option<usize>,
     saved_rows: [Option<u16>; 5],
     compact_pane: Option<usize>,
-    inspector_cols: Option<u16>,
     mode_focus: [ModuleId; 2],
     compact_scroll: [Option<CompactScroll>; 2],
     /// Temporary expansion never overwrites the user's divider position.
@@ -218,7 +209,6 @@ impl LayoutState {
             adaptive_slot: None,
             saved_rows: [None; 5],
             compact_pane: None,
-            inspector_cols: None,
             mode_focus: [ModuleId::Stack; 2],
             compact_scroll: [None; 2],
             preview_expanded: false,
@@ -443,37 +433,6 @@ impl LayoutState {
                 let pitch = u32::from(BALANCE_ROW_PX);
                 ((content + pitch / 2) / pitch + 3).max(11).min(u32::from(rows)) as u16
             };
-            // Keep the preference when a small viewport or expanded media
-            // temporarily needs the full-width preview.
-            if self.adaptive_slot == Some(0) && self.preview_open && !self.preview_expanded
-                && !self.audio_active && !self.editor_active && self.native_preview_rows != Some(u16::MAX)
-                && body.width >= 72
-            {
-                let max = body.width - gap - 40;
-                let cols = self.inspector_cols.unwrap_or((u32::from(body.width) * 36 / 100) as u16)
-                    .clamp(28, max);
-                let side = Node::row(vec![
-                    Node::pane(ModuleId::Stack),
-                    Node::pane(ModuleId::Preview).width(Size::fixed(cols)),
-                ]).gap(gap);
-                let rows = body.height.saturating_sub(ops + gap);
-                let browser = browser_height(rows);
-                let logical = Rect { height: body.height - (rows - browser), ..body };
-                self.finish(Node::column(vec![side, operations]).gap(gap), logical, area, status, tabs);
-                self.last.as_mut().unwrap().browser_spare = rows - browser;
-                return self.last.as_ref();
-            }
-            if !adaptive && self.studio && self.outline && self.preview_open && !self.preview_expanded
-                && !self.audio_active && self.native_preview_rows != Some(u16::MAX)
-                && body.width >= 100 && body.height.saturating_sub(ops + gap) >= 2 * stack_floor + 1
-            {
-                let files = Node::pane(ModuleId::Stack)
-                    .width(Size::fixed((body.width / 5 * 2).max(48)));
-                let side = Node::row(vec![files, Node::pane(ModuleId::Preview)]).gap(gap);
-                let tree = Node::column(vec![side, operations]).gap(gap);
-                self.finish(tree, body, area, status, tabs);
-                return self.last.as_ref();
-            }
             // Keep the Preview allocation in terminal rows. Only the file
             // browser uses the study's 32px pitch, with one logical row per
             // entry for scrolling, drag targets and keyboard navigation.
@@ -548,23 +507,12 @@ impl LayoutState {
             9 // 13 outer rows: border + header + ten-row player body.
         } else if !self.preview_open {
             0
+        } else if self.studio {
+            self.native_preview_rows.unwrap_or(room / 2)
         } else {
             self.native_preview_rows
                 .unwrap_or_else(|| self.preview_rows.min(room / 2))
         };
-        if self.studio && !self.native_rack && self.preview_open && !self.audio_active
-            && body.width >= 100
-            && body.height.saturating_sub(ops_floor + ops_desired + 1) >= 2 * STACK_MIN_ROWS + 1
-        {
-            let files = Node::pane(ModuleId::Stack)
-                .width(Size::fixed((body.width / 5 * 2).max(48)));
-            let side = Node::row(vec![files, Node::pane(ModuleId::Preview)]).gap(1);
-            let operations = Node::pane(ModuleId::Operations)
-                .height(Size::fixed(ops_floor + ops_desired))
-                .focus(FocusPolicy::Direct);
-            self.finish(Node::column(vec![side, operations]).gap(1), body, area, status, tabs);
-            return self.last.as_ref();
-        }
         let preview = Node::pane(ModuleId::Preview)
             .height(Size::bounded(
                 collapsed_rows,
@@ -611,7 +559,10 @@ impl LayoutState {
         self.focus.reconcile(&panes);
         self.last = Some(Regions {
             area,
-            studio: modules[ModuleId::Preview.index()].x > modules[ModuleId::Stack.index()].x && (self.studio || self.adaptive_slot == Some(0)),
+            // Studio changes chrome and media details, never pane orientation.
+            studio: self.studio && (!self.native_rack || self.outline)
+                && self.adaptive_slot.is_none() && self.preview_open
+                && !self.audio_active && !self.preview_expanded && body.width >= 100,
             adaptive: self.adaptive_slot.is_some(),
             compact_pane: self.compact_pane,
             modules,
@@ -632,16 +583,6 @@ impl LayoutState {
         let Some(regions) = &self.last else {
             return false;
         };
-        if regions.studio {
-            if !regions.adaptive { return false; }
-            let cols = regions.rect_of(ModuleId::Preview).width;
-            let max = cols + regions.rect_of(ModuleId::Stack).width.saturating_sub(40);
-            self.preview_resize = Some(
-                ResizeCapture::new(y, cols, 28, max, ResizeEdge::Leading)
-                    .step(row_pixels.clamp(1, i32::from(u16::MAX)) as u16),
-            );
-            return true;
-        }
         let extra = starcore::chrome::frame::extra_rows();
         let rows = regions
             .rect_of(ModuleId::Preview)
@@ -667,9 +608,6 @@ impl LayoutState {
             return false;
         };
         let rows = capture.size_at(y);
-        if self.last.as_ref().is_some_and(|r| r.adaptive && r.studio) {
-            return self.inspector_cols.replace(rows) != Some(rows);
-        }
         let changed = self.native_preview_rows != Some(rows);
         self.preview_expanded = false;
         self.native_preview_rows = Some(rows);
@@ -781,6 +719,37 @@ mod tests {
         assert_eq!(layout.commander_scroll(0, 1, 7, 0, 4), 4);
         layout.native_mode(Some(1500), true, 0);
         assert_eq!(layout.commander_scroll(0, 3, 7, 4, 9), 4);
+    }
+
+    #[test]
+    fn preview_follows_the_whole_list_across_resize_and_sidebar_changes() {
+        for native in [false, true] {
+            let _padding = starcore::chrome::frame::padding_scope(native);
+            for studio in [false, true] {
+                let mut layout = LayoutState::new(10, 8, 3);
+                layout.native_rack = native;
+                layout.tabs_visible = true;
+                layout.workspace_sidebar = true;
+                layout.studio = studio;
+                for width in [160, 80, 160] {
+                    for open in [true, false, true] {
+                        if layout.preview_open != open {
+                            layout.toggle_preview();
+                        }
+                        let r = layout.regions(Rect::new(0, 0, width, 50), (0, 0), 2).unwrap();
+                        assert_eq!(r.workspace_sidebar, native && width == 160);
+                        let stack = r.rect_of(ModuleId::Stack);
+                        let preview = r.rect_of(ModuleId::Preview);
+                        assert_eq!((preview.x, preview.width), (stack.x, stack.width));
+                        assert!(preview.y >= stack.bottom());
+                        assert_eq!(preview.x, r.pane(0).x);
+                        assert_eq!(preview.right(), r.pane(1).right());
+                        assert!(r.rect_of(ModuleId::Operations).y >= preview.bottom());
+                        assert_eq!(layout.preview_open, open);
+                    }
+                }
+            }
+        }
     }
 
     #[test]

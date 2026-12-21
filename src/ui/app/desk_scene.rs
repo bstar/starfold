@@ -1341,7 +1341,7 @@ impl App {
                 let end = (view.scroll / 4 * 4 + usize::from(list.height) + 7)
                     .min(view.rows.first + view.rows.cached.len());
                 let count = end.saturating_sub(first);
-                // A full-height inspector can leave blank rows after a short
+                // A tall browser can leave blank rows after a short
                 // filtered listing. They must never become navigation targets.
                 let occupied = usize::from(list.height).min(view.rows.len().saturating_sub(view.scroll));
                 let bounds = R::new(c.target.x, c.target.y + y, available, h.saturating_mul(occupied as u16));

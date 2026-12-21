@@ -197,22 +197,12 @@ fn pixel_placements(
     let flexible = sources.len();
     let preview = regions.rect_of(ModuleId::Preview);
     let operations = regions.rect_of(ModuleId::Operations);
-    let deck = !preview.is_empty() && !operations.is_empty() && preview.y == operations.y;
     let stack = regions.rect_of(ModuleId::Stack);
-    sources.push(regions.rect_of(ModuleId::Stack));
-    if !preview.is_empty() && !regions.studio {
-        sources.push(if deck {
-            Rect::new(
-                preview.x,
-                preview.y,
-                regions.rect_of(ModuleId::Stack).width,
-                preview.height,
-            )
-        } else {
-            preview
-        });
+    sources.push(stack);
+    if !preview.is_empty() {
+        sources.push(preview);
     }
-    if !deck && !operations.is_empty() {
+    if !operations.is_empty() {
         sources.push(operations);
     }
     sources.push(regions.status);
@@ -394,31 +384,11 @@ fn pixel_placements(
             status.width = v.width as u16;
         }
     }
-    for (i, (source, target)) in sources.into_iter().zip(targets).enumerate() {
+    for (source, target) in sources.into_iter().zip(targets) {
         if source.width == 0 || source.height == 0 || target.width == 0 || target.height == 0 {
             continue;
         }
-        if regions.studio && source == stack {
-            if regions.adaptive {
-                // Keep every atlas band integral. Absorb the remainder in
-                // the header padding, never in individual file hit targets.
-                let rows = stack.height.saturating_sub(3).max(1);
-                let room = target.height.saturating_sub(2 * inset + DESK_TITLE_GAP + toolbar_room);
-                toolbar_room += room % rows;
-            }
-            let width = (u32::from(target.width) * u32::from(stack.width)
-                / u32::from(regions.area.width)) as u16;
-            let start = width + 1;
-            result.push(Placement::new(preview.into(), R::new(target.x + start, target.y,
-                target.width.saturating_sub(start), target.height)));
-            if commander {
-                let top = target.height / 2;
-                result.push(Placement::new(regions.pane(0).into(), R::new(target.x, target.y, width, top)));
-                result.push(Placement::new(regions.pane(1).into(), R::new(target.x, target.y + top + 1, width, target.height.saturating_sub(top + 1))));
-            } else {
-                result.push(Placement::new(stack.into(), R::new(target.x, target.y, width, target.height)));
-            }
-        } else if commander && regions.compact_pane.is_none() && source == stack {
+        if commander && regions.compact_pane.is_none() && source == stack {
             // Outline draws the divider inside the file area. The shared
             // menu bar and its pointer mapping run across the entire width.
             let pane_gap = if outline { 0 } else { gap };
@@ -427,13 +397,6 @@ fn pixel_placements(
                 .enumerate()
             {
                 result.push(Placement::new(pane_rect(source, pane).into(), target));
-            }
-        } else if deck && i == flexible + 1 {
-            for (source, target) in [preview, operations]
-                .into_iter()
-                .zip(placement::split(target, gap))
-            {
-                result.push(Placement::new(source.into(), target));
             }
         } else {
             result.push(Placement::new(source.into(), target));
@@ -449,10 +412,7 @@ fn pixel_placements(
                 // The row between a title strip and its contents.
                 gap: if !desk {
                     gap
-                } else if (p.source.y == stack.y && p.source.height == stack.height && p.source.x < stack.right())
-                    || (regions.studio && p.source == regions.pane(1).into())
-                    || (regions.studio && p.source == regions.pane(0).into())
-                {
+                } else if p.source.y == stack.y && p.source.height == stack.height && p.source.x < stack.right() {
                     DESK_TITLE_GAP + toolbar_room
                 } else if outline && p.source == preview.into() && !regions.audio_active {
                     26
@@ -810,15 +770,9 @@ impl App {
             (u32::from(x) * 2 + 1) * v.width / (u32::from(v.columns).max(1) * 2),
             (u32::from(y) * 2 + 1) * v.height / (u32::from(v.rows).max(1) * 2),
         ]);
-        let side = self.layout.last.as_ref().is_some_and(|r| r.adaptive && r.studio);
-        let (position, step) = if side {
-            (px, v.width / u32::from(v.columns.max(1)))
-        } else {
-            (py, v.height / u32::from(v.rows.max(1)))
-        };
         if self.layout.preview_resize.is_some() {
             if matches!(action, "drag" | "up") {
-                if self.layout.resize_preview(position as i32) {
+                if self.layout.resize_preview(py as i32) {
                     self.repaint = true;
                 }
                 if action == "up" {
@@ -847,7 +801,8 @@ impl App {
             return false;
         }
         self.layout.begin_preview_resize(
-            position as i32, step.max(1) as i32,
+            py as i32,
+            (v.height / u32::from(v.rows.max(1))).max(1) as i32,
         )
     }
 
@@ -2779,7 +2734,7 @@ impl App {
                 }
             }
             state.placements = scene.placements.clone();
-            if !modal && self.layout.preview_open && (!regions.studio || regions.adaptive) {
+            if !modal && self.layout.preview_open {
                 if let Some(p) = scene
                     .placements
                     .iter()
@@ -2794,11 +2749,6 @@ impl App {
                         p.target.width,
                         16,
                     );
-                    let handle = if regions.studio {
-                        starcore::native_surface::PixelRect::new(
-                            p.target.x.saturating_sub(5), p.target.y, 10, p.target.height,
-                        )
-                    } else { handle };
                     state.resize_handle = Some(handle);
                     scene.resize_handles.push(handle);
                 }
@@ -7492,13 +7442,17 @@ mod tests {
                 if studio {
                     let preview = r.rect_of(ModuleId::Preview);
                     let stack = r.rect_of(ModuleId::Stack);
-                    assert!(preview.x >= stack.right() && preview.height == stack.height);
-                    assert!(scene.resize_handles.is_empty());
+                    assert!(preview.y >= stack.bottom());
+                    assert_eq!((preview.x, preview.width), (stack.x, stack.width));
+                    assert_eq!(scene.resize_handles.len(), 1);
+                    let _chrome = starcore::chrome::frame::padding_scope(true);
+                    let below = scene.placements.iter().find(|p| p.source == preview.into()).unwrap();
+                    assert_eq!(u32::from(below.target.width), v.width);
                     for i in 0..if commander { 2 } else { 1 } {
                         let source = if commander { r.pane(i) } else { stack };
                         let p = scene.placements.iter().find(|p| p.source == source.into()).unwrap();
                         assert_eq!(r.pane_at(source.x + 2, source.y + 4), i);
-                        assert!(p.target.height > 400);
+                        assert!(p.target.y + p.target.height <= below.target.y);
                     }
                     for component in &scene.components {
                         if let Component::Surface { surface, .. } = component {
@@ -9568,6 +9522,52 @@ mod tests {
     }
 
     #[test]
+    fn preview_controls_keep_the_bottom_edge_in_both_native_views() {
+        let (mut cfg, core, fake) = synthetic_listing(100);
+        cfg.ui.theme = "playtronics".into();
+        let mut app = App::new(core, cfg, fake.home().join("config.toml"), None, Graphics::disabled());
+        app.enable_graphical();
+        let state = app.graphical.as_mut().unwrap();
+        state.pixel_layout = true;
+        state.list_pages = true;
+        let wide = Viewport { columns: 150, rows: 43, width: 1500, height: 860, generation: 1 };
+        let dock = Viewport { columns: 44, width: 440, generation: 2, ..wide };
+        let height = |app: &mut App, v| {
+            let scene = Controller::scene(app, v);
+            let r = app.layout.last.as_ref().unwrap();
+            let stack = r.rect_of(ModuleId::Stack);
+            let preview = r.rect_of(ModuleId::Preview);
+            assert!(preview.y >= stack.bottom());
+            let lower = scene.placements.iter().find(|p| p.source == preview.into()).unwrap().target;
+            assert_eq!((lower.x, u32::from(lower.width)), (0, v.width));
+            let files: Vec<_> = scene.placements.iter().filter(|p| p.source.y == stack.y).collect();
+            assert_eq!(files.len(), if app.commander && v.width > 780 { 2 } else { 1 });
+            for file in files {
+                assert!(file.target.y + file.target.height <= lower.y);
+            }
+            assert_eq!(scene.resize_handles.len(), usize::from(app.layout.preview_open));
+            lower.height
+        };
+        for commander in [false, true] {
+            app.rack_click(RackHit::View(commander));
+            let normal = height(&mut app, wide);
+            app.word_click(panels::Word::ExpandPreview(false));
+            let expanded = height(&mut app, wide);
+            assert!(expanded > normal);
+            height(&mut app, dock);
+            assert_eq!(height(&mut app, wide), expanded);
+            app.word_click(panels::Word::ExpandPreview(true));
+            assert_eq!(height(&mut app, wide), normal);
+            app.word_click(panels::Word::Close);
+            height(&mut app, dock);
+            assert!(height(&mut app, wide) < normal);
+            assert!(!app.layout.preview_open);
+            app.act(Action::TogglePreview);
+            assert_eq!(height(&mut app, wide), normal);
+        }
+    }
+
+    #[test]
     fn adaptive_playtronics_tracks_keep_geometry_selection_and_divider_requests() {
         let (mut cfg, core, fake) = synthetic_listing(512);
         cfg.ui.theme = "playtronics".into();
@@ -9600,21 +9600,21 @@ mod tests {
         app.core.send(Command::CursorTo(300));
         app.core.send(Command::ToggleMark);
         app.refresh();
-        let (files, inspector, seam) = geometry(&mut app, wide);
-        assert_eq!(files.x + files.width + 1, inspector.x);
-        assert_eq!(files.height, inspector.height);
-        let pointer = |app: &mut App, action: &str, x| {
+        let (files, preview, seam) = geometry(&mut app, wide);
+        assert_eq!(files.y + files.height + 1, preview.y);
+        assert_eq!(files.width, preview.width);
+        let pointer = |app: &mut App, action: &str, y| {
             Controller::input(app, Input::Pointer {
                 action: action.into(), button: 0, x: 0, y: 0,
-                pixel: Some([x, 240]), modifiers: 0,
+                pixel: Some([240, y]), modifiers: 0,
             });
         };
-        let x = u32::from(seam.x) + 5;
-        pointer(&mut app, "down", x);
-        pointer(&mut app, "drag", x - 80);
+        let y = u32::from(seam.y) + 8;
+        pointer(&mut app, "down", y);
+        pointer(&mut app, "drag", y - 80);
         let resized = geometry(&mut app, wide).1;
-        pointer(&mut app, "up", x - 80);
-        assert!(resized.width > inspector.width);
+        pointer(&mut app, "up", y - 80);
+        assert!(resized.height > preview.height);
         let top = app.scroll[&app.view.frame_id];
         app.act(Action::ToggleView);
         let (left, shared, _) = geometry(&mut app, wide);
