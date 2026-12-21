@@ -56,6 +56,10 @@ pub fn classify(path: &Path, head: &[u8]) -> FileType {
     if head.starts_with(b"ID3") || head.starts_with(b"fLaC") {
         return Audio;
     }
+    // MPEG-4 audio and video share the ftyp box. Prefer an audio major brand.
+    if head.get(4..8) == Some(b"ftyp") && matches!(head.get(8..12), Some(b"M4A " | b"M4B ")) {
+        return Audio;
+    }
     if head.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]) || head.get(4..8) == Some(b"ftyp") {
         return Video;
     }
@@ -94,6 +98,15 @@ pub fn classify(path: &Path, head: &[u8]) -> FileType {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn mp4_audio_brands_precede_generic_video_detection() {
+        let file = Path::new("unknown");
+        for header in [b"0000ftypM4A ", b"0000ftypM4B "] {
+            assert_eq!(classify(file, header), FileType::Audio);
+        }
+        assert_eq!(classify(file, b"0000ftypisom"), FileType::Video);
+    }
+
     #[test]
     fn signatures_override_names() {
         assert_eq!(classify(Path::new("x.txt"), b"%PDF-1.7"), FileType::Pdf);
