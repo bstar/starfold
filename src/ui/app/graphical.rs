@@ -1197,7 +1197,9 @@ impl App {
             // Older frontends receive individual frames. Keep the last ready
             // frame visible while its replacement is encoded on the worker.
             let same_document = document.is_some() && document == state.image_document;
-            if !same_document && (state.animated_images || self.preview_animation.is_none()) {
+            if source.is_none()
+                || (!same_document && (state.animated_images || self.preview_animation.is_none()))
+            {
                 state.image = None;
             }
             state.image_document = document;
@@ -8915,6 +8917,20 @@ mod tests {
             starcore::image::load_from_memory(&bytes).unwrap().width(),
             1800
         );
+        // Text mode keeps the PDF session but has no replacement raster.
+        let mut text = scrolled.clone();
+        text.image = None;
+        app.view.preview = Some(Arc::new(Preview::Document(text)));
+        scene.components.clear();
+        app.graphical_image(&mut scene, &regions);
+        assert!(app.graphical.as_ref().unwrap().image.is_none());
+        assert!(!scene
+            .components
+            .iter()
+            .any(|component| matches!(component, Component::Image { .. })));
+
+        // Restore the previous raster before testing the session boundary.
+        app.graphical.as_mut().unwrap().image = Some(("pdf-page".into(), "payload".into()));
         scrolled.extension.as_mut().unwrap().session = 11;
         scrolled.image = Some(Arc::new(RgbaImage::new(1800, 50)));
         app.view.preview = Some(Arc::new(Preview::Document(scrolled)));
