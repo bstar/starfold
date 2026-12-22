@@ -1104,10 +1104,10 @@ impl App {
             regions.rect_of(ModuleId::Preview),
             self.graphical.as_ref().unwrap().uses_pixel_layout(),
         );
-        // The live Kitty layer sits above chrome. Reclaim the transport
-        // rows when it fades and put them back before showing controls.
+        // Keep the crop independent of transport visibility. CORE composites
+        // the controls above the live layer using a separate placement.
         if self.layout.outline && !regions.studio && self.graphical.as_ref()
-            .is_some_and(|state| state.video.is_some() && !state.video_overlay_visible)
+            .is_some_and(|state| state.video.is_some())
         {
             movie_body = video_body(regions.rect_of(ModuleId::Preview), true);
         }
@@ -2298,7 +2298,6 @@ impl App {
         if pixels {
             self.rack_drop_target(&mut scene, &regions, (cw, ch));
         }
-        self.video_picker_scene(&mut scene);
         // Draw pixel scrollbars from the exact geometry used for pointer grabs.
         // Add before modal chrome so menus can cover the underlying track.
         let desk = self.theme.rack.desk().filter(|_| pixels);
@@ -2634,8 +2633,9 @@ impl App {
             }
             scene.pointer_regions = clickable.into_iter().map(Into::into).collect();
         }
-        self.video_scene(&mut scene, &regions);
         self.movie_loading_scene(&mut scene, &regions);
+        self.video_scene(&mut scene, &regions);
+        self.video_picker_scene(&mut scene);
         let audio_placement = self.audio_frame.as_ref().and_then(|frame| {
             let surface = frame.surface.as_ref()?;
             let body = self.audio_body(regions.rect_of(ModuleId::Preview));
@@ -4956,6 +4956,28 @@ impl App {
             .then(|| Rect::new(rect.x, rect.bottom() - 2, rect.width.min(256), 2));
         rect.y += rect.height - if controls_rect.is_some() { 3 } else { 1 };
         rect.height = 1;
+        if !full && self.layout.outline && !regions.studio {
+            let state = self.graphical.as_ref().unwrap();
+            if state.uses_pixel_layout() && state.video.is_some() {
+                // CORE projects components after a Menu marker into overlays.
+                let top = rect.y.saturating_sub(1);
+                let bottom = controls_rect.unwrap_or(rect).bottom();
+                let strip = Rect::new(rect.x, top, rect.width, bottom - top);
+                let area = regions.rect_of(ModuleId::Preview);
+                if let Some(mut pane) = scene.placements.iter()
+                    .find(|p| p.source == area.into()).cloned()
+                {
+                    balance_video_padding(&mut pane);
+                    let target = rack_scene::pixel_bounds(strip, (1, 1), &[pane]);
+                    let mut overlay = starcore::terminal_graphics::placement::Placement::new(
+                        strip.into(), target,
+                    );
+                    overlay.overlay = Some(vec![]);
+                    scene.placements.push(overlay);
+                    scene.components.push(Component::Menu { rect: strip.into() });
+                }
+            }
+        }
         let spinner = self.reading_spinner();
         let desk = self.theme.rack.desk();
         let state = self.graphical.as_mut().unwrap();
@@ -8204,6 +8226,7 @@ mod tests {
         let state = app.graphical.as_mut().unwrap();
         state.pixel_layout = true;
         state.skin_mode = true;
+        state.surface_mode = true;
         let v = Viewport { columns: 147, rows: 68, width: 1471, height: 1360, generation: 2 };
         for studio in [false, true] {
             app.layout.studio = studio;
@@ -8227,6 +8250,23 @@ mod tests {
             }
             assert!(movie);
             assert_eq!(details, studio);
+            if !studio {
+                let picture = |scene: &Scene| scene.components.iter().find_map(|c| match c {
+                    Component::Image { rect, zoom, .. } => Some((*rect, *zoom)),
+                    _ => None,
+                }).unwrap();
+                app.graphical.as_mut().unwrap().video_overlay_visible = false;
+                let hidden = Controller::scene(&mut app, v);
+                app.reveal_video_controls();
+                let shown = Controller::scene(&mut app, v);
+                assert_eq!(picture(&hidden), picture(&shown));
+                let timeline = app.graphical.as_ref().unwrap().video_timeline.unwrap();
+                let overlay = shown.placements.iter().find(|p| p.overlay.is_some()
+                    && p.source.y + 1 == timeline.y).unwrap();
+                assert!(overlay.project(&shown).components.iter().any(|c|
+                    matches!(c, Component::Surface { .. })));
+                assert!(hidden.placements.iter().all(|p| p.overlay.is_none()));
+            }
         }
     }
 
