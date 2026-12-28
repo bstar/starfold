@@ -195,13 +195,14 @@ browser navigation, marking, global focus shortcuts, and quit keep their
 normal meanings. The player's transport, seek, and volume controls are also
 clickable. Left-click a visualizer to cycle it; Ctrl+click a visualizer or
 seek bar to cycle the seek style; wheel over a visualizer cycles it. Physical
-right-click does the same by default; `[ui] right_click = false` disables physical right-click for file menus.
+right-click does the same by default; `[ui] right_click = false` uses Ctrl+click for file menus instead of toggling marks.
 
 | where | gesture | what it does |
 |---|---|---|
 | stack    | click                 | move the cursor |
 | stack    | double-click          | open it |
-| stack    | ctrl+click            | actions menu |
+| stack    | ctrl+click            | toggle mark |
+| stack    | shift+click           | mark through row |
 | stack    | right-click           | actions menu |
 | stack    | click a crumb         | jump there |
 | stack    | wheel                 | scroll three rows |

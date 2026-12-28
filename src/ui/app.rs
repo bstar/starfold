@@ -2998,11 +2998,31 @@ impl App {
     // -- the mouse ----------------------------------------------------------
 
     pub fn mouse(&mut self, m: MouseEvent) {
+        use starcore::crossterm::event::KeyModifiers;
         let Some(regions) = self.layout.last.clone() else {
             return;
         };
-        // Some terminals reserve the physical right button. Treat Ctrl+left
-        // as the same action before scrollbar, pane, and preview dispatch.
+        let modified_click = m.kind == MouseEventKind::Down(MouseButton::Left)
+            && m.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::SHIFT);
+        if modified_click && (self.cfg.ui.right_click || m.modifiers.contains(KeyModifiers::SHIFT))
+            && self.places.is_none()
+            && self.tab_picker.is_none() && self.picker.is_none()
+        {
+            if let Some((stack, row)) = self.dnd_hit_row(m.column.into(), m.row.into()) {
+                if self.commander {
+                    self.focus_pane(stack - 1);
+                } else {
+                    self.layout.focus_set(ModuleId::Stack);
+                }
+                self.clicks = Default::default();
+                self.core.send(Command::MarkRow {
+                    row,
+                    range: m.modifiers.contains(KeyModifiers::SHIFT),
+                });
+                return;
+            }
+        }
+        // Keep the configured one-button fallback and player Ctrl-click.
         let kind = if m.kind == MouseEventKind::Down(MouseButton::Left)
             && m.modifiers
                 .contains(starcore::crossterm::event::KeyModifiers::CONTROL)
@@ -5949,6 +5969,32 @@ mod tests {
         assert_eq!(app.core.state().cursor_entry().unwrap().path, original);
     }
     #[test]
+    fn modified_clicks_mark_rows_without_opening_or_advancing() {
+        let (mut app, fk, _dir) = app();
+        fk.pump();
+        app.tick();
+        let area = Rect::new(0, 0, 100, 30);
+        app.draw(area, &mut Buffer::empty(area));
+        let stack = app.layout.last.as_ref().unwrap().rect_of(ModuleId::Stack);
+        let list = panels::stack::split(
+            header::body(stack), app.view.crumbs.len(), app.layout.fold_rows,
+        ).list;
+        let mut click = mouse(MouseEventKind::Down(MouseButton::Left), list.x + 2, list.y);
+        click.modifiers = KeyModifiers::CONTROL;
+        app.mouse(click);
+        assert_eq!(fk.state().selection.len(), 1);
+        assert_eq!(fk.state().active_frame().cursor, 0);
+        click.modifiers = KeyModifiers::SHIFT;
+        click.row += 2;
+        app.mouse(click);
+        assert_eq!(fk.state().selection.len(), 3);
+        click.modifiers = KeyModifiers::CONTROL;
+        app.mouse(click);
+        assert_eq!(fk.state().selection.len(), 2);
+        assert!(!app.overlays.is_open());
+    }
+
+    #[test]
     fn control_click_opens_actions_when_physical_right_click_is_disabled() {
         let (mut app, fk, _dir) = app();
         app.cfg.ui.right_click = false;
@@ -6260,8 +6306,7 @@ mod tests {
             0,
         );
         let list = panels::stack::split(header::body(left), 0, 0).list;
-        let mut context_click = mouse(MouseEventKind::Down(MouseButton::Left), list.x + 4, list.y);
-        context_click.modifiers = KeyModifiers::CONTROL;
+        let context_click = mouse(MouseEventKind::Down(MouseButton::Right), list.x + 4, list.y);
         app.mouse(context_click);
         app.tick();
         assert_eq!(app.active_pane, 0);

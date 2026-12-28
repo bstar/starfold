@@ -7,18 +7,18 @@ expression: "render(&mut app, 100, 30)"
 ║─ ~ ── 3 ║  tabs                               stack                                    ║─────────║
 ║›   ▸ emp║  ctrl+t        new tab              click                move the cursor     ║ 10      ║
 ║    ▸ pic║  ctrl+w        close tab            double-click         open it             ║ 10      ║
-║    ▸ pro║  ctrl+pgdn     next tab             ctrl+click           actions menu        ║ 10      ║
-║    ◇ blo║  ctrl+pgup     previous tab         right-click          actions menu        ║ 10      ║
-║    ↗ dan║  ctrl+p        tabs and actions     click a crumb        jump there          ║ 10      ║
-║    ↗ not║  navigation                         wheel                scroll three rows   ║ 10      ║
-║         ║  tab           next module          preview                                  ║         ║
-║         ║  shift+tab     previous module      drag top border      resize preview      ║         ║
-║         ║  alt+1         the stack            modules                                  ║         ║
-║         ║  F7/alt+2      the preview          click a fold         open it             ║         ║
-║         ║  alt+3         operations           click a word         what it says        ║         ║
-║         ║  up/k          up one               status                                   ║         ║
-║         ║  down/j        down one             click the bar        open operations     ║         ║
-╚═■■■■■■■■║  shift+up/K    up ten                                                        ║═════════╝
+║    ▸ pro║  ctrl+pgdn     next tab             ctrl+click           toggle mark         ║ 10      ║
+║    ◇ blo║  ctrl+pgup     previous tab         shift+click          mark through row    ║ 10      ║
+║    ↗ dan║  ctrl+p        tabs and actions     right-click          actions menu        ║ 10      ║
+║    ↗ not║  navigation                         click a crumb        jump there          ║ 10      ║
+║         ║  tab           next module          wheel                scroll three rows   ║         ║
+║         ║  shift+tab     previous module      preview                                  ║         ║
+║         ║  alt+1         the stack            drag top border      resize preview      ║         ║
+║         ║  F7/alt+2      the preview          modules                                  ║         ║
+║         ║  alt+3         operations           click a fold         open it             ║         ║
+║         ║  up/k          up one               click a word         what it says        ║         ║
+║         ║  down/j        down one             status                                   ║         ║
+╚═■■■■■■■■║  shift+up/K    up ten               click the bar        open operations     ║═════════╝
 ╔═ PREVIEW║  shift+down/J  down ten                                                      ║═════════╗
 ║         ║  pgup          page up                                                       ║   close ║
 ║         ║  pgdn          page down                                                     ║         ║

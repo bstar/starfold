@@ -347,6 +347,7 @@ fn apply_command(state: &mut State, command: Command) -> Effects {
     if matches!(
         &command,
         Command::CursorTo(_)
+            | Command::MarkRow { .. }
             | Command::CursorBy(_)
             | Command::Enter
             | Command::Back
@@ -647,6 +648,7 @@ fn apply_command(state: &mut State, command: Command) -> Effects {
         }
         Command::SetHidden(hidden) => cmd_set_hidden(state, hidden),
         Command::ToggleMark => cmd_toggle_mark(state),
+        Command::MarkRow { row, range } => cmd_mark_row(state, row, range),
         Command::ToggleMarkPath(path) => {
             let entry = state
                 .search
@@ -2018,6 +2020,36 @@ fn cmd_toggle_mark(state: &mut State) -> Effects {
         jobs,
         events: vec![Event::Selection, Event::Stack],
     }
+}
+
+fn cmd_mark_row(state: &mut State, row: usize, range: bool) -> Effects {
+    let frame = state.active_frame();
+    let (anchor, count) = match &state.search {
+        Some(search) => (search.cursor, search.results.len()),
+        None => (frame.cursor, frame.rows.len()),
+    };
+    if row >= count {
+        return Effects::default();
+    }
+    // Only visit the requested span. A single pointer event yields one state
+    // change and one paint even when thousands of rows are marked over SSH.
+    let start = if range { anchor } else { row };
+    let entries: Vec<_> = (start.min(row)..=start.max(row))
+        .filter_map(|i| match &state.search {
+            Some(search) => search.results.get(i),
+            None => state.row_entry(frame, i),
+        })
+        .filter(|entry| !range || !state.selection.is_marked(&entry.path))
+        .cloned()
+        .collect();
+    let mut effects = set_cursor(state, row);
+    for entry in &entries {
+        state.selection.toggle(entry);
+        sync_search_mark_identity(state, entry);
+    }
+    effects.jobs.extend(summarize_marked_dirs(state, &entries));
+    effects.events.push(Event::Selection);
+    effects
 }
 
 fn cmd_mark_all(state: &mut State) -> Effects {

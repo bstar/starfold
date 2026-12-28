@@ -1051,7 +1051,7 @@ impl App {
         Some((stack_index, paths))
     }
 
-    fn dnd_hit_row(&self, x: i32, y: i32) -> Option<(usize, usize)> {
+    pub(super) fn dnd_hit_row(&self, x: i32, y: i32) -> Option<(usize, usize)> {
         if self.dnd_on_scrollbar(x, y) {
             return None;
         }

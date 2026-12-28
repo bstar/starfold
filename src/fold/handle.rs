@@ -147,6 +147,8 @@ pub enum Command {
     /// Mark or unmark the entry under the cursor, and move down.
     ToggleMark,
     ToggleMarkPath(PathBuf),
+    /// Toggle one visible row or extend marks from the cursor in display order.
+    MarkRow { row: usize, range: bool },
     MarkAll,
     InvertMarks,
     ClearMarks,
