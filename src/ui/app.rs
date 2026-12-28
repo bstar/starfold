@@ -2160,6 +2160,12 @@ impl App {
             }
         }
 
+        if self.filter.is_some()
+            && k.modifiers.contains(starcore::crossterm::event::KeyModifiers::CONTROL)
+            && matches!(k.code, KeyCode::Char('c' | 'x' | 'v'))
+        {
+            return;
+        }
         if self.layout.preview_expanded && k.code == KeyCode::Esc {
             self.layout.preview_expanded = false;
             self.repaint = true;
@@ -2619,6 +2625,13 @@ impl App {
                     self.core.send(Command::OpenExternal(path));
                 }
             }
+            Action::NewFolder => {
+                self.overlays.open_create(
+                    self.view.active_dir.clone(),
+                    crate::fold::create::Kind::Directory,
+                );
+                self.repaint = true;
+            }
             Action::Rename => {
                 if let Some(path) = self.view.cursor_path.clone() {
                     self.overlays.open_rename(path);
@@ -2632,8 +2645,8 @@ impl App {
             Action::InvertMarks => self.core.send(Command::InvertMarks),
             Action::ClearMarks => self.core.send(Command::ClearMarks),
 
-            Action::Yank => {
-                self.core.send(Command::Yank);
+            Action::Cut | Action::Yank => {
+                self.core.send(if a == Action::Cut { Command::Cut } else { Command::Yank });
                 let yanked = self.core.state().yanked.clone();
                 // A bonus beside the yank, which reports itself: only say so
                 // when the desktop clipboard could have taken the files.
@@ -3788,9 +3801,9 @@ impl App {
             {
                 "enter details · x remove"
             } else if self.core.state().queue.is_paused() {
-                "enter resume · ctrl+x cancel · x remove · esc remove waiting"
+                "enter resume · ctrl+shift+x cancel · x remove · esc remove waiting"
             } else {
-                "ctrl+x cancel · x remove · esc remove waiting"
+                "ctrl+shift+x cancel · x remove · esc remove waiting"
             },
         }
     }
@@ -3833,7 +3846,7 @@ impl App {
                 ModuleId::Operations => &[
                     ("enter", "details/resume"),
                     ("C", "copy operations"),
-                    ("ctrl+x", "cancel"),
+                    ("ctrl+shift+x", "cancel"),
                     ("x", "remove"),
                     ("esc", "remove waiting"),
                 ],
@@ -5968,6 +5981,24 @@ mod tests {
         assert!(!app.overlays.is_open());
         assert_eq!(app.core.state().cursor_entry().unwrap().path, original);
     }
+    #[test]
+    fn desktop_shortcuts_copy_select_and_create_without_quitting() {
+        let (mut app, fk, _dir) = app();
+        fk.pump();
+        app.tick();
+        let ctrl = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL);
+        app.key(ctrl('a'));
+        assert_eq!(fk.state().selection.len(), app.view.rows.len());
+        app.key(ctrl('c'));
+        assert!(!app.quit);
+        assert_eq!(fk.state().yanked.len(), app.view.rows.len());
+        app.key(KeyEvent::new(KeyCode::Char('N'), KeyModifiers::CONTROL | KeyModifiers::SHIFT));
+        assert!(app.overlays.is_open());
+        app.key(ctrl('c'));
+        assert!(!app.quit);
+        assert!(app.overlays.is_open());
+    }
+
     #[test]
     fn modified_clicks_mark_rows_without_opening_or_advancing() {
         let (mut app, fk, _dir) = app();

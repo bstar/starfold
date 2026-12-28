@@ -211,6 +211,8 @@ pub enum Command {
     },
     /// Save the marked entries, or the highlighted entry, for later pastes.
     Yank,
+    /// Stage a move within this session, without changing the filesystem.
+    Cut,
     /// Queue a copy of the last yanked paths into the active directory.
     PasteHere,
     QueueMoveHere,

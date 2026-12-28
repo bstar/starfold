@@ -7,7 +7,7 @@
 //! underneath is a dialogue you can type through, which is the bug keeping
 //! them behind [`Overlays`] makes impossible to write. `esc` always closes
 //! whichever one is open rather than doing anything panel-specific, and
-//! `ctrl+c` quits from inside any of them, the same as it does everywhere
+//! `ctrl+q` quits from inside any of them, the same as it does everywhere
 //! else -- a modal box is not a place the one true way out should stop
 //! working.
 //!
@@ -218,7 +218,7 @@ pub enum Answer {
         op: OpId,
         targets: Vec<(PathBuf, PathBuf)>,
     },
-    /// `ctrl+c`, which quits from inside an overlay the same as it does
+    /// `ctrl+q`, which quits from inside an overlay the same as it does
     /// everywhere else.
     Quit,
 }
@@ -363,16 +363,21 @@ impl Overlays {
         self.current = None;
     }
 
-    /// Route a key to the open overlay, if any. `esc` and `ctrl+c` are
+    /// Route a key to the open overlay, if any. `esc` and `ctrl+q` are
     /// handled once, here, ahead of every overlay's own keys -- see the
     /// module doc.
     pub fn handle(&mut self, k: KeyEvent) -> Answer {
         if self.current.is_none() {
             return Answer::Closed;
         }
-        if k.modifiers.contains(KeyModifiers::CONTROL) && k.code == KeyCode::Char('c') {
+        if k.modifiers.contains(KeyModifiers::CONTROL) && k.code == KeyCode::Char('q') {
             self.current = None;
             return Answer::Quit;
+        }
+        if k.modifiers.contains(KeyModifiers::CONTROL)
+            && matches!(k.code, KeyCode::Char('c' | 'x' | 'v'))
+        {
+            return Answer::Consumed;
         }
         if matches!(k.code, KeyCode::Esc | KeyCode::Left) {
             if let Some(Overlay::Context(m) | Overlay::Drop(m)) = self.current.as_mut() {
@@ -476,7 +481,7 @@ impl Overlays {
                     (true, Answer::Confirmed(c.pending.clone()))
                 }
                 starcore::chrome::confirm::Answer::No => (true, Answer::Closed),
-                // `ctrl+c` is caught above, ahead of every overlay's own
+                // `ctrl+q` is caught above, ahead of every overlay's own
                 // keys, so this arm is unreached in practice; kept exhaustive
                 // rather than assumed away.
                 starcore::chrome::confirm::Answer::Quit => (true, Answer::Quit),
@@ -1135,11 +1140,11 @@ mod tests {
     }
 
     #[test]
-    fn ctrl_c_quits_from_inside_any_overlay() {
+    fn ctrl_q_quits_from_inside_any_overlay() {
         for open in every_overlay() {
             let mut o = Overlays::new();
             open(&mut o);
-            let answer = o.handle(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
+            let answer = o.handle(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::CONTROL));
             assert_eq!(answer, Answer::Quit);
             assert!(!o.is_open());
         }

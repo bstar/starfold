@@ -40,7 +40,7 @@
 //! ## Two scopes, one group split in two
 //!
 //! The plan's Keys section describes the OPERATIONS queue's actions in two
-//! scopes at once -- `y`/`p`/`m`/`dd`/`X`/`ctrl+x` reach from anywhere, while
+//! scopes at once -- `y`/`p`/`m`/`dd`/`X`/`ctrl+shift+x` reach from anywhere, while
 //! `enter`/`r`/`x`/`esc`/`c` only mean "resume", "remove this one" and "remove
 //! waiting operations" while the OPERATIONS module has focus -- and [`Scope`] is a
 //! property of a *group*, not of one binding, the same as in STAR/CORD. Two
@@ -120,6 +120,7 @@ pub enum Action {
     GoRoot,
     OpenExternal,
     Rename,
+    NewFolder,
     FileActions,
     UndoRecovery,
     Search,
@@ -133,13 +134,11 @@ pub enum Action {
 
     // -- operations, reachable from anywhere --
     Yank,
+    Cut,
     Paste,
     QueueMove,
     QueueDelete,
     RunQueue,
-    /// `ctrl+x`: stop the running op. Not `ctrl+c` -- that quits, see
-    /// [`Action::Quit`] -- so a slip of the finger during a long copy does
-    /// not kill the whole application.
     CancelRun,
 
     // -- the operations queue's own keys --
@@ -172,10 +171,6 @@ pub enum Action {
 
     // -- application --
     Help,
-    /// `q`/`ctrl+c`: quit. `ctrl+c` is bound here, not to cancel, because
-    /// that is the terminal habit everywhere else; the running op's cancel
-    /// key is `ctrl+x` ([`Action::CancelRun`]), deliberately a different key
-    /// so the two are never confused under one's fingers.
     Quit,
     Redraw,
 }
@@ -384,8 +379,14 @@ pub const BINDINGS: &[Binding] = &[
     },
     Binding {
         action: Action::Rename,
-        keys: "r",
+        keys: "r/F2",
         label: "rename",
+        group: "stack",
+    },
+    Binding {
+        action: Action::NewFolder,
+        keys: "ctrl+shift+n",
+        label: "new folder",
         group: "stack",
     },
     Binding {
@@ -415,7 +416,7 @@ pub const BINDINGS: &[Binding] = &[
     },
     Binding {
         action: Action::MarkAll,
-        keys: "a",
+        keys: "a/ctrl+a",
         label: "mark all here",
         group: "selection",
     },
@@ -434,14 +435,20 @@ pub const BINDINGS: &[Binding] = &[
     // -- operations, reachable from anywhere --------------------------------
     Binding {
         action: Action::Yank,
-        keys: "y",
-        label: "yank marked/cursor",
+        keys: "y/ctrl+c",
+        label: "copy marked/cursor",
+        group: "operations",
+    },
+    Binding {
+        action: Action::Cut,
+        keys: "ctrl+x",
+        label: "cut for next paste",
         group: "operations",
     },
     Binding {
         action: Action::Paste,
-        keys: "p",
-        label: "paste yanked here",
+        keys: "p/ctrl+v",
+        label: "paste here",
         group: "operations",
     },
     Binding {
@@ -464,7 +471,7 @@ pub const BINDINGS: &[Binding] = &[
     },
     Binding {
         action: Action::CancelRun,
-        keys: "ctrl+x",
+        keys: "ctrl+shift+x",
         label: "stop the running op",
         group: "operations",
     },
@@ -545,7 +552,7 @@ pub const BINDINGS: &[Binding] = &[
     },
     Binding {
         action: Action::ToggleHidden,
-        keys: "./n",
+        keys: "./n/ctrl+h",
         label: "hidden files",
         group: "view",
     },
@@ -601,7 +608,7 @@ pub const BINDINGS: &[Binding] = &[
     },
     Binding {
         action: Action::Quit,
-        keys: "q/ctrl+c",
+        keys: "q/ctrl+q",
         label: "quit",
         group: "application",
     },
@@ -944,6 +951,12 @@ type, size, modified, created, or accessed time. Its direction row toggles
 Low → High or High → Low for size, with corresponding labels for other keys;
 `S` toggles direction directly. The picker also toggles directories first.
 Timestamp sorts show newest first by default, with unavailable dates last.
+
+In the file list, Ctrl+C copies and Ctrl+X stages a move for the next paste
+in this session. The desktop clipboard offers ordinary file paths to other
+apps as copies. Ctrl+V in the native window reads the desktop file list.
+Use `p` for the internal register, including in an SSH session. Ctrl+Shift+X
+stops active work. Ctrl+Q quits.
 
 In Commander view, `tab` cycles left pane, Preview and right pane;
 `shift+tab` reverses that cycle. From the left pane, `tab` enters Preview
@@ -1379,7 +1392,7 @@ mod tests {
                 (plain('q'), Action::Quit),
                 (plain('?'), Action::Help),
                 (
-                    with(KeyCode::Char('c'), KeyModifiers::CONTROL),
+                    with(KeyCode::Char('q'), KeyModifiers::CONTROL),
                     Action::Quit,
                 ),
             ] {

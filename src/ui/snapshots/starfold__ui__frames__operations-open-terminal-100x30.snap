@@ -31,4 +31,4 @@ expression: "render(&mut app, 100, 30)"
 ║MOVE 1 item: ~/notes.txt → ~                                                                failed║
 ║DELETE 1 item                                                                                 done║
 ╚══════════════════════════════════════════════════════════════════════════════════════════════════╝
-? help  enter details/resume  C copy operations  ctrl+x cancel  x remove  esc remove waiting  ~  off
+? help  enter details/resume  C copy operations  ctrl+shift+x cancel  x remove  esc remove w  ~  off

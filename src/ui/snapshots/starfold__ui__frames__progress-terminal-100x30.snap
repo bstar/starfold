@@ -28,7 +28,7 @@ expression: "render(&mut app, 100, 30)"
 ╚══════════════════════════════════════════════════════════════════════════════════════════════════╝
 ╔═ OPERATIONS — copying 78.0% ═════════════════════════════════════════════════════════════════════╗
 ║                                                                             cancel  Copy  remove ║
-║COPY 1 item: ~/blob.bin → ~/empty ███████▊░░ 78.0% · ctrl+x cancel · x remove · esc remove waiting║
+║COPY 1 item: …bin → ~/empty ███████▊░░ 78.0% · ctrl+shift+x cancel · x remove · esc remove waiting║
 ║                                                                                                  ║
 ╚══════════════════════════════════════════════════════════════════════════════════════════════════╝
-? help  yanked 1 item                                                                   ~/empty  off
+? help  copied 1 item                                                                   ~/empty  off

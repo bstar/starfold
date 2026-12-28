@@ -25,6 +25,8 @@ pub fn run(mut app: App, play: Option<String>) -> Result<()> {
     }
     let picker = crate::picker_output().is_some();
     let options = eframe::NativeOptions {
+        // egui otherwise consumes Ctrl+V even for a file-only MIME offer.
+        clipboard_shortcuts: false,
         viewport: egui::ViewportBuilder::default()
             .with_app_id("starfold")
             .with_inner_size(if picker { [850., 560.] } else { [1200., 800.] })
@@ -94,6 +96,20 @@ impl Window {
                     ..
                 } => {
                     mods = *modifiers;
+                    if !mods.alt && !mods.shift && (mods.ctrl || mods.mac_cmd)
+                        && matches!(key, Key::C | Key::X | Key::V)
+                    {
+                        if *key == Key::V {
+                            self.app.desktop_paste();
+                        } else {
+                            self.app.input(Input::Key {
+                                code: if *key == Key::C { "char:c" } else { "char:x" }.into(),
+                                modifiers: KeyModifiers::CONTROL.bits(),
+                            });
+                        }
+                        changed = true;
+                        continue;
+                    }
                     let Some(code) =
                         key_code(*key, mods, matches!(events.peek(), Some(Event::Text(_))))
                     else {

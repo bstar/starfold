@@ -71,7 +71,7 @@ extra rows go first to the stack's listing, then to the preview panel up to
 
 The status row shows a progress bar while the queue is running
 (`COPYING ████████░░ 78%`); if it has not moved in a while the file it is on
-is most likely large, or the destination is a slow mount. `ctrl+x` stops the
+is most likely large, or the destination is a slow mount. `ctrl+shift+x` stops the
 running operation: what has already completed stays done, the file currently
 being copied finishes, and nothing after it is touched.
 

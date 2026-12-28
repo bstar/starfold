@@ -131,7 +131,7 @@ COPY 2 items → ~/Archive                                 copying 42.0%
 ```
 
 OPERATIONS expands while work is active without changing keyboard focus.
-`ctrl+x` stops the active operation and pauses later work, including new
+`ctrl+shift+x` stops the active operation and pauses later work, including new
 requests. `X` from anywhere or `enter`/`r` in OPERATIONS resumes it. `esc`
 there clears work that has not started. A running copy shows live byte progress
 to a tenth of a percent, with partial bar cells, even while the file view is

@@ -164,7 +164,7 @@ impl Picker {
             return self.menu_answer(answer);
         }
         if key.code == KeyCode::Esc
-            || (key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c'))
+            || (key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('q'))
         {
             return Answer::Action(Action::Dismiss);
         }

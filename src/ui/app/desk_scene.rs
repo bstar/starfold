@@ -894,7 +894,7 @@ impl App {
                 if d.outline() { (measured + 6).max(if text == "Up" { 54 } else { 70 }) } else { measured }
             };
             let mut tools = vec![
-                ("Yank", RackHit::Pane(pane, Action::Yank), false),
+                ("Copy", RackHit::Pane(pane, Action::Yank), false),
                 ("Paste", RackHit::Pane(pane, Action::Paste), false),
                 ("Move", RackHit::Pane(pane, Action::QueueMove), false),
                 (
@@ -1688,9 +1688,9 @@ impl App {
         if let Some((id, kind, stopping)) = active {
             let label = match (stopping, kind) {
                 (true, _) => "Stopping…",
-                (_, OpKind::Copy) => "Cancel copy   Ctrl+X",
-                (_, OpKind::Move) => "Cancel move   Ctrl+X",
-                _ => "Cancel   Ctrl+X",
+                (_, OpKind::Copy) => "Cancel copy   Ctrl+Shift+X",
+                (_, OpKind::Move) => "Cancel move   Ctrl+Shift+X",
+                _ => "Cancel   Ctrl+Shift+X",
             };
             let space = end.saturating_sub(x + 8);
             let label = if desk::width(label, FONT, true) + PAD * 2 > space && !stopping {

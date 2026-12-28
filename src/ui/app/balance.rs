@@ -38,7 +38,7 @@ impl App {
                 ]
             } else {
                 [
-                    ("Yank", RackHit::Action(Action::Yank)),
+                    ("Copy", RackHit::Action(Action::Yank)),
                     ("Paste", RackHit::Action(Action::Paste)),
                 ]
             };
@@ -54,8 +54,6 @@ impl App {
                 let open = label == "Places" && self.places.is_some();
                 let color = if open {
                     d.title
-                } else if label == "Copy" || label == "Yank" {
-                    d.mint()
                 } else {
                     d.ink
                 };
@@ -74,7 +72,7 @@ impl App {
                     }
                     c.surface
                         .fill(R::new(x + w - 1, y + 3, 1, h - 6), &rack::hex(d.shadow), 0);
-                } else if label == "Copy" || label == "Yank" {
+                } else if label == "Copy" {
                     for offset in [0, 4] {
                         c.surface.fill(
                             R::new(x + 5 + offset, top + offset, 9, 10),

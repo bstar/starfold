@@ -61,6 +61,7 @@ pub struct State {
     pub selection: Selection,
     /// Paths saved by `y` for repeated `p` copies across navigation.
     pub yanked: Vec<PathBuf>,
+    cut_pending: bool,
     /// Search identities travel with a yank even after results and marks close.
     yanked_search_identities: HashMap<PathBuf, search::Identity>,
     /// Search identities retained for marked results after the search view
@@ -143,6 +144,7 @@ impl State {
             listings: HashMap::new(),
             selection: Selection::default(),
             yanked: Vec::new(),
+            cut_pending: false,
             yanked_search_identities: HashMap::new(),
             marked_search_identities: HashMap::new(),
             search: None,
@@ -926,7 +928,8 @@ fn apply_command(state: &mut State, command: Command) -> Effects {
                 events: vec![Event::Preview],
             }
         }
-        Command::Yank => cmd_yank(state),
+        Command::Yank => cmd_yank(state, false),
+        Command::Cut => cmd_yank(state, true),
         Command::PasteHere => cmd_paste_here(state),
         Command::QueueMoveHere => cmd_queue_move(state),
         Command::QueueDelete => cmd_queue_delete(state),
@@ -2098,12 +2101,15 @@ fn cmd_clear_marks(state: &mut State) -> Effects {
     }
 }
 
-fn cmd_yank(state: &mut State) -> Effects {
+fn cmd_yank(state: &mut State, cut: bool) -> Effects {
     let mut sources: Vec<PathBuf> = state.selection.paths().map(Path::to_path_buf).collect();
     if sources.is_empty() {
         sources.extend(state.cursor_entry().map(|entry| entry.path.clone()));
     }
+    state.cut_pending = cut && !sources.is_empty();
     if sources.is_empty() {
+        state.yanked.clear();
+        state.yanked_search_identities.clear();
         return Effects {
             jobs: Vec::new(),
             events: vec![Event::Note(Note::warning(
@@ -2132,7 +2138,8 @@ fn cmd_yank(state: &mut State) -> Effects {
     Effects {
         jobs: Vec::new(),
         events: vec![Event::Note(Note::info(format!(
-            "yanked {count} {}",
+            "{} {count} {}",
+            if cut { "cut" } else { "copied" },
             if count == 1 { "item" } else { "items" }
         )))],
     }
@@ -2148,11 +2155,12 @@ fn cmd_paste_here(state: &mut State) -> Effects {
             ))],
         };
     }
+    let kind = if state.cut_pending { OpKind::Move } else { OpKind::Copy };
     let sources = state.yanked.clone();
     let dest = state.active_frame().dir.clone();
     if let Some(effects) = copy_lock_note(copy_lock_conflict(
         state,
-        OpKind::Copy,
+        kind,
         &sources,
         Some(&dest),
     )) {
@@ -2160,7 +2168,7 @@ fn cmd_paste_here(state: &mut State) -> Effects {
     }
     let id = state
         .queue
-        .enqueue(OpKind::Copy, sources.clone(), Some(dest), state.conflicts);
+        .enqueue(kind, sources.clone(), Some(dest), state.conflicts);
     record_search_expectations(state, id, &sources);
     if let Some(op) = state.queue.get_mut(id) {
         for path in &sources {
@@ -2170,6 +2178,11 @@ fn cmd_paste_here(state: &mut State) -> Effects {
                 op.expected.push((path.clone(), *identity));
             }
         }
+    }
+    if state.cut_pending {
+        state.cut_pending = false;
+        state.yanked.clear();
+        state.yanked_search_identities.clear();
     }
     queued_effects(state, id)
 }
@@ -4115,6 +4128,22 @@ mod tests {
             effects.events.as_slice(),
             [Event::Note(n)] if n.key == Some("nothing-yanked")
         ));
+    }
+
+    #[test]
+    fn cut_waits_for_paste_and_moves_only_once() {
+        let mut s = state_at("/dest");
+        s.selection.toggle(&entry_named("/src", "a.txt", EntryKind::File));
+        apply(&mut s, Change::Command(Command::Cut));
+        assert!(s.queue.is_empty());
+        s.selection.forget();
+        apply(&mut s, Change::Command(Command::PasteHere));
+        apply(&mut s, Change::Command(Command::PasteHere));
+        assert_eq!(s.queue.len(), 1);
+        let op = s.queue.iter().next().unwrap();
+        assert_eq!(op.kind, OpKind::Move);
+        assert_eq!(op.dest.as_deref(), Some(Path::new("/dest")));
+        assert!(s.yanked.is_empty());
     }
 
     #[test]

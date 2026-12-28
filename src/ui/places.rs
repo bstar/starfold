@@ -223,7 +223,7 @@ impl Places {
         if let Some(action) = self.dropdown_key(key) {
             return action;
         }
-        if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c') {
+        if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('q') {
             return PlaceAction::Quit;
         }
         match &mut self.mode {

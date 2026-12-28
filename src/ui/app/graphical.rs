@@ -733,6 +733,39 @@ impl App {
             && self.editor.is_none()
             && (module == ModuleId::Stack || self.layout.focus() == module)
     }
+    #[cfg(feature = "native-window")]
+    pub(crate) fn desktop_paste(&mut self) {
+        let text = self.picker.is_some()
+            || self.overlays.is_open()
+            || self.filter.is_some()
+            || self.places.is_some()
+            || self.tab_picker.is_some()
+            || self.layout.focus() != ModuleId::Stack
+            || self.graphical.as_ref().is_some_and(|g| {
+                g.authorization.is_some() || g.video_subtitle_input.is_some()
+            });
+        if text {
+            if let Ok(text) = arboard::Clipboard::new().and_then(|mut c| c.get_text()) {
+                self.input(Input::Paste { text });
+            }
+            return;
+        }
+        match arboard::Clipboard::new().and_then(|mut c| c.get().file_list()) {
+            Ok(paths) if !paths.is_empty() && paths.iter().all(|p| p.is_absolute()) => {
+                if self.core.state().yanked == paths {
+                    self.core.send(Command::PasteHere);
+                } else {
+                    let dest = self.core.state().active_frame().dir.clone();
+                    self.core.send(Command::QueueDrop { kind: OpKind::Copy, sources: paths, dest });
+                }
+            }
+            _ => {
+                self.note = Some(("No files on clipboard".into(), NoteLevel::Warning, Instant::now()));
+                self.repaint = true;
+            }
+        }
+    }
+
     pub(crate) fn enable_graphical(&mut self) {
         let (tx, rx) = crossbeam_channel::bounded(256);
         wire_dnd::graphical_output(tx);

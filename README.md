@@ -47,7 +47,7 @@ starfold ~/projects
 Opens the window there: `l` or `enter` drills into a directory, `h` backs out
 one level, `space` marks the entry under the cursor, `y` (or `yy`) yanks the
 marked entries or highlighted entry, and `p` starts a copy wherever you land.
-OPERATIONS tracks the work; `ctrl+x` stops active work and pauses the queue,
+OPERATIONS tracks the work; `ctrl+shift+x` stops active work and pauses the queue,
 and `enter` or `X` resumes it.
 
 ```sh

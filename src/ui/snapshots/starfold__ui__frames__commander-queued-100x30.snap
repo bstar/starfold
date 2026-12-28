@@ -31,4 +31,4 @@ expression: "render(&mut app, 100, 30)"
 ║                                                                                           remove ║
 ║                                          nothing queued                                          ║
 ╚══════════════════════════════════════════════════════════════════════════════════════════════════╝
-? help  yanked 1 item                                                                   ~/empty  off
+? help  copied 1 item                                                                   ~/empty  off

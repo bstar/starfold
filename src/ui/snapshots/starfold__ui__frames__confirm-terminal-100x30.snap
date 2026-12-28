@@ -31,4 +31,4 @@ expression: "render(&mut app, 100, 30)"
 ║COPY 1 item: ~/blob.bin → ~/empty                                                 ████░░░░░░ 40.0%║
 ║                                                                                                  ║
 ╚══════════════════════════════════════════════════════════════════════════════════════════════════╝
-? help  yanked 1 item                                                                   ~/empty  off
+? help  copied 1 item                                                                   ~/empty  off

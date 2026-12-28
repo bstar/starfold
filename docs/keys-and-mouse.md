@@ -34,6 +34,12 @@ Low → High or High → Low for size, with corresponding labels for other keys;
 `S` toggles direction directly. The picker also toggles directories first.
 Timestamp sorts show newest first by default, with unavailable dates last.
 
+In the file list, Ctrl+C copies and Ctrl+X stages a move for the next paste
+in this session. The desktop clipboard offers ordinary file paths to other
+apps as copies. Ctrl+V in the native window reads the desktop file list.
+Use `p` for the internal register, including in an SSH session. Ctrl+Shift+X
+stops active work. Ctrl+Q quits.
+
 In Commander view, `tab` cycles left pane, Preview and right pane;
 `shift+tab` reverses that cycle. From the left pane, `tab` enters Preview
 directly; from the right pane, `shift+tab` enters Preview directly. Changing pane focus preserves the displayed
@@ -95,7 +101,8 @@ _in the stack_
 | `gh`           | the home directory |
 | `gr`           | the root |
 | `o`            | open externally |
-| `r`            | rename |
+| `r/F2`         | rename |
+| `ctrl+shift+n` | new folder |
 | `c`            | file actions menu |
 | `F3/ctrl+f`    | search names/text |
 | `F5/ctrl+r`    | reload |
@@ -107,7 +114,7 @@ _in the stack_
 | key | what it does |
 |---|---|
 | `space`        | mark, move down |
-| `a`            | mark all here |
+| `a/ctrl+a`     | mark all here |
 | `A`            | invert the marks |
 | `u`            | unmark everything |
 
@@ -117,12 +124,13 @@ _everywhere_
 
 | key | what it does |
 |---|---|
-| `y`            | yank marked/cursor |
-| `p`            | paste yanked here |
+| `y/ctrl+c`     | copy marked/cursor |
+| `ctrl+x`       | cut for next paste |
+| `p/ctrl+v`     | paste here |
 | `m`            | move marked here |
 | `dd`           | delete (confirm) |
 | `X`            | resume queue |
-| `ctrl+x`       | stop the running op |
+| `ctrl+shift+x` | stop the running op |
 | `ctrl+z`       | undo history |
 
 ## queue
@@ -156,7 +164,7 @@ _everywhere_
 | `b/e`          | places |
 | `B`            | bookmark directory |
 | `i`            | show, fold preview |
-| `./n`          | hidden files |
+| `./n/ctrl+h`   | hidden files |
 | `s`            | choose sort order |
 | `S`            | toggle direction |
 | `f, /`         | filter this level |
@@ -179,7 +187,7 @@ _everywhere_
 |---|---|
 | `?/F1`         | this list |
 | `ctrl+l`       | redraw the screen |
-| `q/ctrl+c`     | quit |
+| `q/ctrl+q`     | quit |
 
 ## The mouse
 

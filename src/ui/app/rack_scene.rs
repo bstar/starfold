@@ -1203,7 +1203,7 @@ impl App {
             let mut bx = body.x;
             for (label, action, width) in [
                 ("↑ Up", Action::Pop, 8),
-                ("Yank", Action::Yank, 8),
+                ("Copy", Action::Yank, 8),
                 ("Paste", Action::Paste, 9),
                 ("Move", Action::QueueMove, 8),
             ] {
@@ -1511,7 +1511,7 @@ impl App {
         );
         c.button(
             Rect::new(area.x + 15, area.bottom() - 3, 10, 2),
-            "Yank",
+            "Copy",
             RackHit::Action(Action::Yank),
             false,
         );

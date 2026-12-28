@@ -29,6 +29,6 @@ expression: frame
 ╚══════════════════════════════════════════════════════════════════════════════════════════════════╝
 ╔═ OPERATIONS ═════════════════════════════════════════════════════════════════════════════════════╗
 ║                                                                                     Copy  remove ║
-║COPY 2 items: ~/projec…o.toml +1 → ~/projects done · ctrl+x cancel · x remove · esc remove waiting║
+║COPY 2 items: ~/pro…oml +1 → ~/projects done · ctrl+shift+x cancel · x remove · esc remove waiting║
 ╚══════════════════════════════════════════════════════════════════════════════════════════════════╝
-? help  yanked 2 items                                                               ~/projects  off
+? help  copied 2 items                                                               ~/projects  off
