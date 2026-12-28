@@ -2,13 +2,17 @@
 use super::*;
 use starcore::crossterm::event::KeyModifiers;
 
+#[cfg(feature = "terminal-graphics")]
+mod native;
+
 #[derive(Default)]
 pub(super) struct Picker {
+    #[cfg(feature = "terminal-graphics")]
+    native: native::Native,
     output: PathBuf,
     name: Option<TextInput>,
     directory: bool,
     multiple: bool,
-    area: Rect,
     first: usize,
     error: Option<&'static str>,
 }
@@ -23,12 +27,6 @@ impl Picker {
             multiple: std::env::var_os("PT_PICK_MULTIPLE").is_some(),
             ..Self::default()
         })
-    }
-
-    fn buttons(&self) -> [Rect; 2] {
-        let w = 10.min(self.area.width / 2);
-        let y = self.area.bottom().saturating_sub(1);
-        [2, 1].map(|i| Rect::new(self.area.right() - i * w, y, w, 1))
     }
 
     fn submit(&self, dir: &Path, mut files: Vec<PathBuf>) -> Result<(), &'static str> {
@@ -137,129 +135,6 @@ impl App {
         }
         true
     }
-
-    pub(super) fn picker_mouse(&mut self, event: MouseEvent) {
-        let picker = self.picker.as_mut().unwrap();
-        let point = (event.column, event.row).into();
-        if picker.area.width < 20 || picker.area.height < 4 || !picker.area.contains(point) {
-            return;
-        }
-        self.repaint = true;
-        match event.kind {
-            MouseEventKind::ScrollDown => self.core.send(Command::CursorBy(3)),
-            MouseEventKind::ScrollUp => self.core.send(Command::CursorBy(-3)),
-            MouseEventKind::Down(MouseButton::Left) => {
-                picker.error = None;
-                let [cancel, confirm] = picker.buttons();
-                if cancel.contains(point) {
-                    self.quit = true;
-                } else if confirm.contains(point) {
-                    self.confirm_picker();
-                } else if event.row == picker.area.y && event.column < picker.area.x + 6 {
-                    self.core.send(Command::Back);
-                } else if event.row > picker.area.y && event.row + 3 < picker.area.bottom() {
-                    let index = picker.first + usize::from(event.row - picker.area.y - 1);
-                    if index < self.view.rows.len() {
-                        self.core.send(Command::CursorTo(index));
-                        self.picker_enter();
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-
-    pub(super) fn draw_picker(&mut self, area: Rect, buf: &mut Buffer) {
-        self.refresh();
-        self.resize_row_windows(usize::from(area.height));
-        let picker = self.picker.as_mut().unwrap();
-        picker.area = area;
-        if area.height < 4 || area.width < 20 {
-            return;
-        }
-        let base = Style::default()
-            .bg(panels::rgb(self.theme.bg))
-            .fg(panels::rgb(self.theme.fg));
-        let button = base
-            .bg(panels::rgb(self.theme.accent))
-            .fg(panels::rgb(self.theme.bg));
-        buf.set_style(area, base);
-        let width = usize::from(area.width);
-        buf.set_string(area.x, area.y, "  Up  ", button);
-        buf.set_stringn(
-            area.x + 6,
-            area.y,
-            format!(" {}", self.view.active_dir.display()),
-            width - 6,
-            base,
-        );
-        let count = usize::from(area.height - 4);
-        picker.first = self
-            .view
-            .cursor
-            .saturating_sub(count / 2)
-            .min(self.view.rows.len().saturating_sub(count));
-        let rows = self.view.rows.window();
-        for (offset, row) in rows
-            .cached
-            .iter()
-            .skip(picker.first.saturating_sub(rows.first))
-            .take(count)
-            .enumerate()
-        {
-            let y = area.y + 1 + offset as u16;
-            let style = if picker.first + offset == self.view.cursor {
-                button
-            } else {
-                base
-            };
-            let mark = if matches!(row.mark, panels::stack::Mark::Marked) {
-                "*"
-            } else {
-                " "
-            };
-            buf.set_stringn(
-                area.x,
-                y,
-                format!("{mark} {} {}", row.icon(), row.name),
-                width,
-                style,
-            );
-        }
-        let prompt = match &mut picker.name {
-            Some(name) => {
-                let field = Rect::new(area.x + 9, area.bottom() - 3, area.width - 9, 1);
-                if let Some(pos) = name.render(field, buf, base) {
-                    buf[pos].set_style(button);
-                }
-                "Save as: ".into()
-            }
-            None if picker.directory => "Select current folder".into(),
-            None if picker.multiple => format!("Space to mark files  {}", self.view.marked),
-            None => "Select a file".into(),
-        };
-        buf.set_stringn(area.x, area.bottom() - 3, prompt, width, base);
-        let message =
-            picker
-                .error
-                .or(self.view.error.as_deref())
-                .unwrap_or(if picker.name.is_some() {
-                    "Ctrl+U clears name · Ctrl+Enter saves"
-                } else {
-                    "Enter opens folder · Ctrl+Enter confirms"
-                });
-        buf.set_stringn(area.x, area.bottom() - 2, message, width, base);
-        let [cancel, confirm] = picker.buttons();
-        let label = if picker.name.is_some() {
-            "   Save   "
-        } else if picker.directory {
-            "  Select  "
-        } else {
-            "   Open   "
-        };
-        buf.set_string(cancel.x, cancel.y, "[ Cancel ]", base);
-        buf.set_string(confirm.x, confirm.y, label, button);
-    }
 }
 
 #[cfg(test)]
@@ -344,6 +219,38 @@ mod tests {
 
     #[cfg(feature = "terminal-graphics")]
     #[test]
+    fn native_selector_resizes_without_cell_content() {
+        use starcore::terminal_graphics::{
+            protocol::{Component, Viewport},
+            session::Controller,
+        };
+        let (mut app, _fake) = fixture(Some("Example document.pdf"));
+        app.enable_graphical();
+        for (width, height) in [(180, 100), (300, 214), (640, 420), (960, 600), (3840, 2160)] {
+            let viewport = Viewport {
+                width,
+                height,
+                ..Viewport::default()
+            };
+            let scene = Controller::scene(&mut app, viewport);
+            let Component::Surface { surface, .. } = &scene.components[0] else {
+                panic!("missing surface")
+            };
+            surface.validate().unwrap();
+            assert!(scene.spans.is_empty());
+            if width == 960 {
+                let image =
+                    starcore::terminal_graphics::renderer::render_reference(&scene).unwrap();
+                assert_eq!(image.dimensions(), (width, height));
+                if let Some(path) = std::env::var_os("STARFOLD_SELECTOR_CAPTURE") {
+                    image.save(path).unwrap();
+                }
+            }
+        }
+    }
+
+    #[cfg(feature = "terminal-graphics")]
+    #[test]
     fn graphical_save_button_returns_the_edited_destination() {
         use starcore::terminal_graphics::{
             protocol::{Input, Viewport},
@@ -357,11 +264,14 @@ mod tests {
             ..Viewport::default()
         };
         let scene = Controller::scene(&mut app, viewport);
-        let text = scene
-            .spans
-            .iter()
-            .map(|s| s.text.as_str())
-            .collect::<String>();
+        assert!(scene.spans.is_empty());
+        let starcore::terminal_graphics::protocol::Component::Surface { surface, .. } =
+            &scene.components[0]
+        else {
+            panic!("missing native chooser")
+        };
+        surface.validate().unwrap();
+        let text = format!("{:?}", surface.nodes);
         assert!(
             text.contains("Save") && text.contains("Cancel") && text.contains("download.pdf"),
             "{text}"
@@ -388,7 +298,7 @@ mod tests {
                 button: 0,
                 x: 55,
                 y: 20,
-                pixel: None,
+                pixel: Some([1138, 774]),
                 modifiers: 0,
             },
         );

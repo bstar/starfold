@@ -3183,10 +3183,6 @@ impl App {
     // -- the mouse ----------------------------------------------------------
 
     pub fn mouse(&mut self, m: MouseEvent) {
-        if self.picker.is_some() {
-            self.picker_mouse(m);
-            return;
-        }
         let Some(regions) = self.layout.last.clone() else {
             return;
         };
@@ -4080,10 +4076,6 @@ impl App {
     // -- drawing --------------------------------------------------------
 
     pub fn draw(&mut self, area: Rect, buf: &mut Buffer) {
-        if self.picker.is_some() {
-            self.draw_picker(area, buf);
-            return;
-        }
         if let Some((id, action)) = self.archive_resolution {
             let status = self
                 .core

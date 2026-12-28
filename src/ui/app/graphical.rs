@@ -1693,6 +1693,11 @@ impl App {
         if self.graphical.as_ref().unwrap().video_fullscreen.is_some() {
             return self.fullscreen_video_scene(viewport);
         }
+        if self.picker.is_some() {
+            let scene = self.picker_scene(viewport);
+            self.graphical.as_mut().unwrap().rendered_version = self.seen_version;
+            return scene;
+        }
         let area = Rect::new(0, 0, viewport.columns, viewport.rows);
         let mut buffer = Buffer::empty(area);
         self.graphical.as_mut().unwrap().base_buffer = None;
@@ -2878,7 +2883,7 @@ impl App {
 
 impl Controller for App {
     fn supports_presentation_switch(&self) -> bool {
-        true
+        self.picker.is_none()
     }
     fn presentation(&mut self, cells: bool) {
         Controller::input(self, Input::CancelPointer);
@@ -3141,8 +3146,8 @@ impl Controller for App {
                         self.key(KeyEvent::new(code, starcore::crossterm::event::KeyModifiers::from_bits_truncate(modifiers)));
                     }
                 }
-                Input::Pointer { action, button, x, y, modifiers, .. } => {
-                    self.graphical_pointer(&action, button, x, y, modifiers);
+                Input::Pointer { action, button, x, y, pixel, .. } => {
+                    self.picker_pointer(&action, button, [x, y], pixel);
                 }
                 Input::Paste { text } => { self.picker_paste(&text); }
                 _ => {}
