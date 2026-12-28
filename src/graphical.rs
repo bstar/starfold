@@ -1,48 +1,30 @@
-//! Experimental launcher and persistent application host. No browser runs remotely.
+//! Desktop launch and persistent graphical controllers for STAR/PORT.
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{bail, Context, Result};
 use clap::Parser;
-use starcore::terminal_graphics::{
-    client::{self, Launch, PresentationOptions},
-    session,
-};
+use starcore::terminal_graphics::session;
 
 #[derive(Parser)]
 #[command(
     name = "starfold",
     version,
-    about = "STAR/FOLD — graphical and cell interfaces"
+    about = "STAR/FOLD — native desktop file manager"
 )]
 struct Options {
-    #[arg(long)]
-    ssh: Option<String>,
-    /// Start in cell mode for this launch; F9 still switches live.
-    #[arg(long, conflicts_with = "graphical")]
-    cells: bool,
-    /// Start graphically for this launch where supported.
-    #[arg(long)]
-    graphical: bool,
     #[arg(short, long)]
     verbose: bool,
-    #[arg(long)]
-    ssh_config: Option<PathBuf>,
     /// Optional workspace name. A running workspace cannot be opened twice.
     #[arg(long)]
     session: Option<String>,
-    /// Resume a disconnected session explicitly; active windows cannot be shared.
-    #[arg(long, requires = "session")]
-    attach: bool,
     #[arg(long)]
     sessions: bool,
     /// Report local transport, geometry and input capabilities without attaching.
     #[arg(long)]
     capabilities: bool,
-    #[arg(long, default_value = "starfold")]
-    remote_executable: String,
-    /// Open a movie directly in desktop full screen, on the selected host.
+    /// Open a movie directly in desktop full screen, in the local window.
     #[arg(long)]
     play: Option<String>,
     directory: Option<PathBuf>,
@@ -71,8 +53,6 @@ impl Options {
 #[derive(Parser)]
 struct Relay {
     #[arg(long)]
-    graphical_terminal_client: Option<PathBuf>,
-    #[arg(long)]
     graphical_relay: Option<String>,
     #[arg(long)]
     graphical_server: Option<String>,
@@ -84,36 +64,16 @@ struct Relay {
     graphical_sessions: bool,
 }
 
-fn terminal_event(
-    event: &starcore::crossterm::event::Event,
-) -> Option<starcore::terminal_graphics::Input> {
-    match event {
-        starcore::crossterm::event::Event::FocusLost => {
-            Some(starcore::terminal_graphics::Input::CancelPointer)
-        }
-        starcore::crossterm::event::Event::Osc72(text) => {
-            Some(starcore::terminal_graphics::Input::Osc72 { text: text.clone() })
-        }
-        _ => None,
-    }
-}
-
 pub fn handles_args() -> bool {
     let first = std::env::args().nth(1).unwrap_or_default();
     first == "graphical"
         || first.starts_with("--graphical-")
         || matches!(
             first.as_str(),
-            "--cells"
-                | "--graphical"
-                | "--ssh"
-                | "--ssh-config"
-                | "--session"
-                | "--attach"
+            "--session"
                 | "--sessions"
                 | "--capabilities"
                 | "--play"
-                | "--remote-executable"
                 | "--help"
                 | "-h"
                 | "--version"
@@ -186,14 +146,6 @@ fn ensure(name: &str, dir: Option<PathBuf>, attach_only: bool) -> Result<PathBuf
         std::thread::sleep(Duration::from_millis(20));
     }
 }
-fn presentation_options() -> Result<PresentationOptions> {
-    let config = crate::config::Config::load(&crate::PATHS.config_file()?)?;
-    Ok(PresentationOptions {
-        pane_corner_radius: config.ui.pane_radius(),
-        video_corner_radius: config.preview.video_radius(),
-    })
-}
-
 pub fn main() -> Result<()> {
     if !std::env::args()
         .nth(1)
@@ -207,109 +159,41 @@ pub fn main() -> Result<()> {
         };
         let args = std::iter::once("starfold".to_string()).chain(std::env::args().skip(skip));
         let options = Options::parse_from(args);
-        let play = options.play.as_ref().map(|path| {
-            if options.ssh.is_none()
-                && !path.starts_with("~/")
-                && !PathBuf::from(path).is_absolute()
-            {
-                std::env::current_dir()
-                    .map(|dir| dir.join(path).to_string_lossy().into_owned())
-                    .unwrap_or_else(|_| path.clone())
-            } else {
-                path.clone()
-            }
-        });
-        let session = options.session_name()?;
-        if options.capabilities {
-            let graphics =
-                starcore::graphics::Graphics::probe_if_tty(starcore::graphics::Mode::Auto);
-            println!(
-                "{}",
-                serde_json::to_string_pretty(
-                    &starcore::terminal_graphics::capabilities::Capabilities::detected(&graphics)
-                )?
-            );
-            return Ok(());
-        }
-        session::socket_path(&root()?, &session)?;
         if options.sessions {
-            if let Some(host) = options.ssh {
-                if host.starts_with('-') {
-                    bail!("Invalid SSH host");
-                }
-                let remote = format!(
-                    "{} --graphical-sessions",
-                    client::shell_quote(&options.remote_executable)
-                );
-                let mut ssh = Command::new("ssh");
-                if let Some(config) = options.ssh_config {
-                    ssh.arg("-F").arg(config);
-                }
-                let status = ssh.args(["-T", "--", &host, &remote]).status()?;
-                if !status.success() {
-                    bail!("Remote session listing failed");
-                }
-            } else {
-                for name in session::list(&root()?)? {
-                    println!("{name}");
-                }
+            for name in session::list(&root()?)? {
+                println!("{name}");
             }
             return Ok(());
         }
-        // A registered Kitty frontend can stay local while the user launches
-        // normally inside an existing SSH shell. Reuse that SSH TTY; no second
-        // authentication, inferred hostname, or new connection is needed.
-        if options.ssh.is_none() {
-            if let Some(terminal) = starcore::terminal_graphics::terminal_bridge::probe()? {
-                let socket = ensure(&session, options.directory, options.attach)?;
-                return terminal.relay_with_play(&socket, play);
+        #[cfg(not(feature = "native-window"))]
+        bail!("This build only serves graphical sessions for STAR/PORT");
+        #[cfg(feature = "native-window")]
+        {
+            if options.capabilities {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&crate::desktop::capabilities())?
+                );
+                return Ok(());
             }
+            #[cfg(target_os = "linux")]
+            if std::env::var_os("WAYLAND_DISPLAY").is_none()
+                && std::env::var_os("DISPLAY").is_none()
+            {
+                bail!("STAR/FOLD needs a desktop display. For SSH use starport fold --standalone --ssh HOST");
+            }
+            let name = options.session_name()?;
+            let play = options
+                .play
+                .map(|path| std::path::absolute(path).map(|p| p.to_string_lossy().into_owned()))
+                .transpose()?;
+            crate::PATHS.init_private_dirs();
+            let _log = starcore::logging::init(&crate::PATHS, options.verbose)?;
+            let app = controller(&name, options.directory)?;
+            return crate::desktop::run(app, play);
         }
-        crate::PATHS.init_private_dirs();
-        let _log = starcore::logging::init(&crate::PATHS, true)?;
-        let config_path = crate::PATHS.config_file()?;
-        let config = crate::config::Config::load(&config_path)?;
-        return client::run_with_osc72_preference(
-            Launch {
-                executable: if options.ssh.is_some() {
-                    options.remote_executable
-                } else {
-                    std::env::current_exe()?.to_string_lossy().into_owned()
-                },
-                host: options.ssh,
-                ssh_config: options.ssh_config,
-                session,
-                directory: options.directory.map(|p| p.to_string_lossy().into_owned()),
-                attach_only: options.attach,
-                play,
-            },
-            terminal_event,
-            crate::updates::frontend_notice,
-            presentation_options()?,
-            client::PresentationPreference {
-                cells: options.cells
-                    || (!options.graphical
-                        && config.ui.presentation == crate::config::PresentationMode::Cells),
-                path: config_path,
-            },
-        );
     }
     let options = Relay::parse();
-    if let Some(socket) = options.graphical_terminal_client {
-        crate::PATHS.init_private_dirs();
-        let _log = starcore::logging::init(&crate::PATHS, true)?;
-        let path = crate::PATHS.config_file()?;
-        let config = crate::config::Config::load(&path)?;
-        return client::run_terminal_socket_with_osc72_preference(
-            &socket,
-            terminal_event,
-            presentation_options()?,
-            client::PresentationPreference {
-                cells: config.ui.presentation == crate::config::PresentationMode::Cells,
-                path,
-            },
-        );
-    }
     if options.graphical_sessions {
         for name in session::list(&root()?)? {
             println!("{name}");
@@ -328,6 +212,17 @@ pub fn main() -> Result<()> {
     session::socket_path(&root, &name)?;
     crate::PATHS.init_private_dirs();
     let _log = starcore::logging::init(&crate::PATHS, true)?;
+    let mut app = controller(&name, options.directory)?;
+    if disposable(&name) {
+        app.end_when_unattached(UNATTACHED_GRACE);
+    }
+    session::serve_exclusive(&root, &name, app)
+}
+
+fn controller(name: &str, directory: Option<PathBuf>) -> Result<crate::ui::app::App> {
+    let root = root()?;
+    session::private_root(&root)?;
+    session::socket_path(&root, name)?;
     let saved = root.join(format!("{name}.toml"));
     if crate::picker_output().is_none() && !saved.exists() {
         // Restore a snapshot, never the live controller or its writable state.
@@ -337,7 +232,7 @@ pub fn main() -> Result<()> {
             std::fs::copy(previous, &saved)?;
         }
     }
-    let (core, cfg, path, saved) = crate::window_parts(options.directory, Some(saved))?;
+    let (core, cfg, path, saved) = crate::window_parts(directory, Some(saved))?;
     let mut app = crate::ui::app::App::new(
         core,
         cfg,
@@ -346,10 +241,7 @@ pub fn main() -> Result<()> {
         starcore::graphics::Graphics::disabled(),
     );
     app.enable_graphical();
-    if disposable(&name) {
-        app.end_when_unattached(UNATTACHED_GRACE);
-    }
-    session::serve_exclusive(&root, &name, app)
+    Ok(app)
 }
 
 /// How long an unnamed session survives its window: longer than the client's
@@ -391,8 +283,8 @@ mod tests {
     use super::*;
     #[test]
     fn every_ordinary_launch_has_an_independent_session() {
-        for args in [vec!["starfold"], vec!["starfold", "--ssh", "host"]] {
-            let options = Options::parse_from(args);
+        {
+            let options = Options::parse_from(["starfold"]);
             let first = options.session_name().unwrap();
             let second = options.session_name().unwrap();
             assert_ne!(first, second);
@@ -401,9 +293,12 @@ mod tests {
             session::socket_path(std::path::Path::new("/tmp/test"), &first).unwrap();
         }
         assert!(Options::try_parse_from(["starfold", "--attach"]).is_err());
-        let named = Options::parse_from(["starfold", "--session", "work", "--attach"]);
+        let named = Options::parse_from(["starfold", "--session", "work"]);
         assert_eq!(named.session_name().unwrap(), "work");
-        assert!(!disposable("work"), "a named workspace waits to be reattached");
+        assert!(
+            !disposable("work"),
+            "a named workspace waits to be reattached"
+        );
     }
 
     #[test]

@@ -32,7 +32,6 @@ pub struct Target {
 pub enum Action {
     NextTheme,
     PrevTheme,
-    TogglePresentation,
     Tabs,
     Trash,
     Undo,
@@ -61,7 +60,6 @@ impl Action {
         match self {
             Self::NextTheme => "Next theme",
             Self::PrevTheme => "Previous theme",
-            Self::TogglePresentation => "Graphical / cells",
             Self::Trash => "Trash…",
             Self::Undo => "Undo…",
             Self::Tabs => "Tabs…",
@@ -226,7 +224,6 @@ impl Menu {
             vec![
                 action(Action::NextTheme),
                 action(Action::PrevTheme),
-                action(Action::TogglePresentation),
             ],
         ));
         entries.push(Entry::submenu(

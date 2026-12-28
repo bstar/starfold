@@ -17,18 +17,13 @@ use crate::fold::sort::SortKey;
 #[command(
     name = "starfold",
     version,
-    about = "STAR/FOLD — a stack-based terminal file manager",
+    about = "STAR/FOLD — a native desktop file manager",
     long_about = None,
 )]
 pub struct Cli {
     /// Log at debug level. To the log file, never to the terminal.
     #[arg(short, long, global = true)]
     pub verbose: bool,
-    #[arg(long, conflicts_with = "graphical")]
-    pub cells: bool,
-    #[arg(long)]
-    pub graphical: bool,
-
     /// Directory to open (default: the session's last directory, else the
     /// current directory).
     pub dir: Option<PathBuf>,

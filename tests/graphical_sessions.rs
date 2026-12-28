@@ -383,6 +383,7 @@ fn remote_desktop_drop_routes_acknowledged_effects_to_the_controller() {
     assert_eq!(fs::read(target).unwrap(), b"graphical remote drop");
 }
 
+#[cfg(feature = "native-window")]
 #[test]
 fn capability_report_does_not_start_a_controller_or_require_electron() {
     let directory = tempfile::tempdir().unwrap();
@@ -409,10 +410,12 @@ fn capability_report_does_not_start_a_controller_or_require_electron() {
     );
     assert_eq!(
         capabilities.pointer_precision,
-        starcore::terminal_graphics::capabilities::PointerPrecision::None
+        starcore::terminal_graphics::capabilities::PointerPrecision::Cells
     );
-    assert!(!capabilities.keyboard);
-    assert!(!capabilities.paste);
+    assert!(capabilities.keyboard && capabilities.paste && capabilities.pixel_mouse);
+    assert!(capabilities.native_surfaces && capabilities.pixel_layout);
+    assert_eq!(capabilities.cell_presentation, Some(false));
+    assert!(!capabilities.presentation_switch);
     assert!(
         !base.exists(),
         "capability inspection started application state"
@@ -420,7 +423,7 @@ fn capability_report_does_not_start_a_controller_or_require_electron() {
 }
 
 #[test]
-fn live_presentation_changes_keep_the_same_controller_and_key_route() {
+fn graphical_host_declines_switches_to_a_terminal() {
     use starcore::terminal_graphics::capabilities::{Capabilities, ImageTransport};
     let host = Host::start();
     let mut capabilities = Capabilities::detected(&starcore::graphics::Graphics::disabled());
@@ -431,7 +434,7 @@ fn live_presentation_changes_keep_the_same_controller_and_key_route() {
     assert!(matches!(
         wait(&mut reader, |m| matches!(m, ServerMessage::Hello { .. })),
         ServerMessage::Hello {
-            presentation_switch: true,
+            presentation_switch: false,
             ..
         }
     ));
@@ -440,46 +443,21 @@ fn live_presentation_changes_keep_the_same_controller_and_key_route() {
     else {
         unreachable!()
     };
-    for (index, cells) in [true, false, true].into_iter().enumerate() {
-        let viewport = Viewport {
-            generation: index as u64 + 2,
-            ..first.viewport
-        };
-        write_message(
-            &ClientMessage::Presentation { viewport, cells },
-            &mut socket,
-        )
-        .unwrap();
-        let ServerMessage::Scene { scene } = wait(
-            &mut reader,
-            |m| matches!(m,ServerMessage::Scene{scene} if scene.viewport.generation == viewport.generation),
-        ) else {
-            unreachable!()
-        };
-        assert!(scene
-            .spans
-            .iter()
-            .any(|s| s.text.contains("one 日本語.bin")));
-        assert!(host.socket.exists());
-        if cells {
-            assert!(scene.placements.is_empty());
-        }
-        write_message(
-            &ClientMessage::Input {
-                id: index as u64 + 1,
-                revision: scene.revision,
-                generation: viewport.generation,
-                input: Input::Key {
-                    code: "f:8".into(),
-                    modifiers: 0,
-                },
+    write_message(
+        &ClientMessage::Input {
+            id: 1,
+            revision: first.revision,
+            generation: first.viewport.generation,
+            input: Input::Key {
+                code: "f:8".into(),
+                modifiers: 0,
             },
-            &mut socket,
-        )
-        .unwrap();
-        assert!(matches!(
-            wait(&mut reader, |m| matches!(m, ServerMessage::Ack { .. })),
-            ServerMessage::Ack { accepted: true, .. }
-        ));
-    }
+        },
+        &mut socket,
+    )
+    .unwrap();
+    assert!(matches!(
+        wait(&mut reader, |m| matches!(m, ServerMessage::Ack { .. })),
+        ServerMessage::Ack { accepted: true, .. }
+    ));
 }

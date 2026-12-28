@@ -37,7 +37,7 @@ jobs:
           components: rustfmt, clippy
       - name: Native media dependencies (Linux)
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y pkg-config clang libclang-dev libavcodec-dev libavformat-dev libavutil-dev libavfilter-dev libswscale-dev libswresample-dev libasound2-dev ffmpeg p7zip-full unar
+        run: sudo apt-get update && sudo apt-get install -y pkg-config clang libclang-dev libavcodec-dev libavformat-dev libavutil-dev libavfilter-dev libswscale-dev libswresample-dev libasound2-dev libwayland-dev libxkbcommon-dev libx11-dev libxcursor-dev libxi-dev libxrandr-dev xvfb xdotool mesa-vulkan-drivers ffmpeg p7zip-full unar
       - name: Native media dependencies (macOS)
         if: runner.os == 'macOS'
         run: brew install ffmpeg pkg-config llvm sevenzip unar
@@ -57,6 +57,9 @@ jobs:
       # Anything that needs a trash daemon running is gated behind
       # STARFOLD_TEST_TRASH.
       - run: cargo build --workspace --bins
+      - name: Exercise the desktop window and file picker
+        if: runner.os == 'Linux'
+        run: xvfb-run -a -s '-screen 0 1440x960x24' bash scripts/test-desktop.sh target/debug/starfold
       - run: cargo test --workspace --all-features
       - run: cargo test --workspace --no-default-features
 
@@ -73,7 +76,7 @@ jobs:
           components: clippy
       - name: Native media dependencies (Linux)
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y pkg-config clang libclang-dev libavcodec-dev libavformat-dev libavutil-dev libavfilter-dev libswscale-dev libswresample-dev libasound2-dev ffmpeg p7zip-full unar
+        run: sudo apt-get update && sudo apt-get install -y pkg-config clang libclang-dev libavcodec-dev libavformat-dev libavutil-dev libavfilter-dev libswscale-dev libswresample-dev libasound2-dev libwayland-dev libxkbcommon-dev libx11-dev libxcursor-dev libxi-dev libxrandr-dev ffmpeg p7zip-full unar
       - name: Native media dependencies (macOS)
         if: runner.os == 'macOS'
         run: brew install ffmpeg pkg-config llvm sevenzip unar
@@ -106,10 +109,10 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de # master
         with:
-          toolchain: "1.92"
+          toolchain: "1.95"
       - name: Native media dependencies (Linux)
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y pkg-config clang libclang-dev libavcodec-dev libavformat-dev libavutil-dev libavfilter-dev libswscale-dev libswresample-dev libasound2-dev ffmpeg p7zip-full unar
+        run: sudo apt-get update && sudo apt-get install -y pkg-config clang libclang-dev libavcodec-dev libavformat-dev libavutil-dev libavfilter-dev libswscale-dev libswresample-dev libasound2-dev libwayland-dev libxkbcommon-dev libx11-dev libxcursor-dev libxi-dev libxrandr-dev ffmpeg p7zip-full unar
       - name: Native media dependencies (macOS)
         if: runner.os == 'macOS'
         run: brew install ffmpeg pkg-config llvm sevenzip unar
@@ -129,7 +132,7 @@ jobs:
           components: clippy, rustfmt
       - name: Native media dependencies (Linux)
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y pkg-config clang libclang-dev libavcodec-dev libavformat-dev libavutil-dev libavfilter-dev libswscale-dev libswresample-dev libasound2-dev ffmpeg p7zip-full unar
+        run: sudo apt-get update && sudo apt-get install -y pkg-config clang libclang-dev libavcodec-dev libavformat-dev libavutil-dev libavfilter-dev libswscale-dev libswresample-dev libasound2-dev libwayland-dev libxkbcommon-dev libx11-dev libxcursor-dev libxi-dev libxrandr-dev ffmpeg p7zip-full unar
       - name: Native media dependencies (macOS)
         if: runner.os == 'macOS'
         run: brew install ffmpeg pkg-config llvm sevenzip unar

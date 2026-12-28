@@ -31,14 +31,10 @@ pub struct Ui {
     pub theme: String,
     /// Skip native mode transitions.
     pub reduced_motion: bool,
-    /// `auto`, `kitty`, `blocks` or `off`.
-    pub graphics: String,
     /// The AMP Classic pane treatment, or colors from the selected theme.
     pub graphical_palette: GraphicalPalette,
     /// Graphical workspace switcher; narrow windows use numbered sessions.
     pub workspace_navigation: WorkspaceNavigation,
-    /// Local presentation preference, independent of a remote controller.
-    pub presentation: PresentationMode,
     pub shortcuts: Shortcuts,
     /// Graphical pane border corners, read by the local frontend.
     pub pane_corners: CornerStyle,
@@ -72,10 +68,8 @@ impl Default for Ui {
         Self {
             theme: "catppuccin-mocha".into(),
             reduced_motion: false,
-            graphics: "auto".into(),
             graphical_palette: GraphicalPalette::Theme,
             workspace_navigation: WorkspaceNavigation::default(),
-            presentation: PresentationMode::Graphical,
             shortcuts: Shortcuts::default(),
             pane_corners: CornerStyle::default(),
             pane_corner_radius: 9,
@@ -120,24 +114,16 @@ impl Ui {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum PresentationMode {
-    #[default]
-    Graphical,
-    Cells,
-}
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Shortcuts {
     pub next_theme: String,
     pub previous_theme: String,
-    pub presentation: String,
 }
 impl Shortcuts {
     fn validate(&self) -> Result<()> {
         let mut specs = Vec::new();
-        for keys in [&self.next_theme, &self.previous_theme, &self.presentation] {
+        for keys in [&self.next_theme, &self.previous_theme] {
             for key in starcore::keymap::alternatives(keys) {
                 let spec = starcore::keymap::KeySpec::parse(key)
                     .ok_or_else(|| anyhow::anyhow!("Invalid application shortcut: {key}"))?;
@@ -156,7 +142,6 @@ impl Default for Shortcuts {
         Self {
             next_theme: "F8/alt+t".into(),
             previous_theme: "shift+F8/alt+shift+t".into(),
-            presentation: "F9".into(),
         }
     }
 }
@@ -446,16 +431,12 @@ const TEMPLATE: &str = r#"# STAR/FOLD configuration.
 # "system" follows the desktop. Or name one of the built-in themes; F8 and
 # Shift+F8 cycle through them while it is running. Alt+T remains an alias.
 theme = "catppuccin-mocha"
-# How pictures are drawn in the preview: auto, kitty, blocks, or off.
-graphics = "auto"
 # Shared AMP pane colors resolved from the selected theme, or "classic".
 graphical_palette = "theme"
 # Graphical workspace navigation: numbered_sessions or sidebar.
 # The Sidebar / Numbered sessions button switches live and saves this value.
 # Sidebar falls back to numbered sessions in narrow windows.
 workspace_navigation = "numbered_sessions"
-# Local display preference; F9 switches live and saves this choice.
-presentation = "graphical"
 # Graphical pane borders: rounded or square (rigid is also accepted).
 # Read from the client machine's config for SSH sessions. Restart to apply.
 pane_corners = "rounded"
@@ -484,7 +465,6 @@ max_entries = 50000
 [ui.shortcuts]
 next_theme = "F8/alt+t"
 previous_theme = "shift+F8/alt+shift+t"
-presentation = "F9"
 
 [ops]
 # auto uses the trash where one was found at startup and falls back to a
@@ -555,12 +535,11 @@ mod tests {
     #[test]
     fn appearance_shortcuts_validate_and_old_configs_keep_defaults() {
         let old: Config = toml::from_str("[ui]\ntheme = \"catppuccin-mocha\"").unwrap();
-        assert_eq!(old.ui.presentation, PresentationMode::Graphical);
         old.ui.shortcuts.validate().unwrap();
         let mut keys = old.ui.shortcuts;
         keys.next_theme = "bad-key-name".into();
         assert!(keys.validate().is_err());
-        keys.next_theme = "F9".into();
+        keys.next_theme = keys.previous_theme.clone();
         assert!(keys.validate().is_err());
         keys.next_theme = String::new();
         keys.validate().unwrap();

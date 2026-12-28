@@ -1,4 +1,7 @@
-//! STAR/FOLD — a stack-based terminal file manager.
+//! STAR/FOLD — a native desktop file manager.
+
+#[cfg(feature = "native-window")]
+mod desktop;
 
 mod audio_embed;
 mod bundled_amp;
@@ -83,11 +86,7 @@ fn main() -> Result<()> {
         Some(cli::Command::Update { action }) => updates::command(action),
         None => {
             updates::startup();
-            anyhow::ensure!(
-                !cli.graphical,
-                "This build has no graphical frontend; use --cells"
-            );
-            run_tui(cli.dir)
+            anyhow::bail!("This headless build has no desktop window")
         }
     }
 }
@@ -188,20 +187,6 @@ fn run_list(dir: PathBuf, hidden: bool, sort: cli::SortArg, json: bool) -> Resul
     }
 
     Ok(())
-}
-
-/// The window.
-///
-/// A command-line directory opens in the active view. Otherwise each view
-/// restores its own last directory. A worker checks saved locations and
-/// falls back to the working directory when a mount has disappeared.
-/// `session.show_hidden`/`sort` are applied right after `Handle::spawn` --
-/// before the window ever draws a frame -- so the first thing on screen is
-/// already how the last session left it rather than the defaults for one
-/// redraw.
-fn run_tui(dir: Option<PathBuf>) -> Result<()> {
-    let (core, cfg, config_path, session_path) = window_parts(dir, None)?;
-    ui::app::App::run(core, cfg, config_path, Some(session_path))
 }
 
 fn picker_output() -> Option<PathBuf> {

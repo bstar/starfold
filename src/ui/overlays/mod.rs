@@ -861,9 +861,6 @@ impl Overlays {
                     crate::ui::keymap::Action::PrevTheme => {
                         self.help_shortcuts.previous_theme.clone()
                     }
-                    crate::ui::keymap::Action::TogglePresentation => {
-                        self.help_shortcuts.presentation.clone()
-                    }
                     _ => b.keys.to_owned(),
                 });
                 None

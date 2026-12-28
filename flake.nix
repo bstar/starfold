@@ -111,7 +111,8 @@
         '' else "";
         # wgpu loads Vulkan/OpenGL at runtime for the GPU interface renderer.
         gpuLibs = pkgsFor: pkgsFor.lib.optionals pkgsFor.stdenv.hostPlatform.isLinux [
-          pkgsFor.vulkan-loader pkgsFor.libGL
+          pkgsFor.vulkan-loader pkgsFor.libGL pkgsFor.wayland pkgsFor.libxkbcommon
+          pkgsFor.libx11 pkgsFor.libxcursor pkgsFor.libxi pkgsFor.libxrandr
         ];
         graphicsRuntime = pkgsFor: pkgsFor.buildEnv {
           name = "starfold-graphics-runtime";
@@ -179,7 +180,7 @@
             '';
 
             meta = with pkgsFor.lib; {
-              description = "A stack-based terminal file manager in the STAR family";
+              description = "A native desktop file manager in the STAR family";
               homepage = "https://github.com/bstar/starfold";
               license = licenses.mit;
               mainProgram = "starfold";

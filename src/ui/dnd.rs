@@ -82,7 +82,7 @@ pub fn graphical_space() -> usize {
     })
 }
 
-/// Write one complete escape, or enqueue it for graphical presentation.
+/// Enqueue a drag message for the graphical relay.
 pub fn send(meta: &str, payload: Option<&str>) -> io::Result<()> {
     #[cfg(feature = "terminal-graphics")]
     if let Some(result) = GRAPHICAL_OUTPUT.with(|out| {
@@ -100,13 +100,10 @@ pub fn send(meta: &str, payload: Option<&str>) -> io::Result<()> {
             )
         });
     }
-    let mut out = io::stdout().lock();
-    write!(out, "\x1b]72;{meta}")?;
-    if let Some(payload) = payload {
-        write!(out, ";{payload}")?;
-    }
-    out.write_all(b"\x1b\\")?;
-    out.flush()
+    // No attached frontend. The controller must never write escape sequences
+    // to stdout, which may carry the private relay protocol.
+    let _ = (meta, payload);
+    Ok(())
 }
 
 pub fn send_data(meta: &str, bytes: &[u8]) -> io::Result<()> {

@@ -245,7 +245,6 @@ impl App {
             A::Tabs => self.open_tab_picker(None),
             A::NextTheme => self.act(Action::NextTheme),
             A::PrevTheme => self.act(Action::PrevTheme),
-            A::TogglePresentation => self.act(Action::TogglePresentation),
             A::Open => {
                 let current_matches = self
                     .core

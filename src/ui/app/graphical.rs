@@ -22,7 +22,6 @@ pub(super) struct State {
     pub effects: Vec<ServerMessage>,
     pub output_pending: bool,
     pub(super) cell_mode: bool,
-    pub(super) presentation_switch: bool,
     pub(super) animated_images: bool,
     pub(super) list_pages: bool,
     last_mode: Option<bool>,
@@ -2882,36 +2881,6 @@ impl App {
 }
 
 impl Controller for App {
-    fn supports_presentation_switch(&self) -> bool {
-        self.picker.is_none()
-    }
-    fn presentation(&mut self, cells: bool) {
-        Controller::input(self, Input::CancelPointer);
-        let state = self.graphical.as_mut().unwrap();
-        state.preserved_preview = self
-            .layout
-            .last
-            .as_ref()
-            .filter(|r| !r.adaptive && !(state.list_pages && self.theme.outline()))
-            .zip(state.viewport)
-            .map(|(r, v)| (r.rect_of(ModuleId::Preview).height, v.rows));
-        state.cell_mode = cells;
-        state.placements.clear();
-        state.rack_hits.clear();
-        state.breadcrumb_hits.clear();
-        state.pointer_capture = None;
-        state.audio_pointer_held = false;
-        state.base_buffer = None;
-        state.base_scrollbars.clear();
-        state.resize_handle = None;
-        self.layout.preview_resize = None;
-        self.layout.last = None;
-        self.extension_viewport_sent = None;
-        self.bars.release();
-        self.repaint = true;
-        self.graphics
-            .set_mode(if cells { Mode::Blocks } else { Mode::Off });
-    }
     fn frame_interval(&self) -> Duration {
         let graphics = self.graphical.as_ref().unwrap();
         if graphics.rendered_version != self.seen_version
@@ -3003,12 +2972,7 @@ impl Controller for App {
         self.graphical.as_mut().unwrap().local_media = capabilities.local_media;
         self.graphical.as_mut().unwrap().audio_relay_capable =
             capabilities.audio_relay && !capabilities.local_media;
-        self.graphical.as_mut().unwrap().presentation_switch = capabilities.presentation_switch;
-        let cells = capabilities.cell_presentation.unwrap_or(
-            capabilities.image_transport
-                == starcore::terminal_graphics::capabilities::ImageTransport::None,
-        );
-        self.graphical.as_mut().unwrap().cell_mode = cells;
+        // STAR/PORT owns presentation. A relay cannot opt into a terminal UI.
         let state = self.graphical.as_mut().unwrap();
         if state.animated_images != capabilities.animated_images {
             state.image_source = None;
@@ -3019,8 +2983,7 @@ impl Controller for App {
         self.graphical.as_mut().unwrap().skin_mode =
             capabilities.native_surfaces && capabilities.native_skins;
         self.graphical.as_mut().unwrap().pixel_layout = capabilities.pixel_layout;
-        self.graphics
-            .set_mode(if cells { Mode::Blocks } else { Mode::Off });
+        self.graphics.set_mode(Mode::Off);
     }
     fn detached(&mut self) {
         self.suspend_video();
@@ -5247,7 +5210,7 @@ mod tests {
         assert!(Controller::closed(&app));
     }
     #[test]
-    fn switching_presentation_preserves_controller_state_and_theme_shortcuts() {
+    fn desktop_theme_shortcuts_preserve_controller_state() {
         let cfg = Config::default();
         let (core, fake) = crate::ui::fake::handle(cfg.core());
         let mut app = App::new(
@@ -5260,7 +5223,6 @@ mod tests {
         fake.pump();
         app.refresh();
         app.enable_graphical();
-        app.graphical.as_mut().unwrap().presentation_switch = true;
         app.graphical.as_mut().unwrap().video_capable = true;
         let viewport = Viewport::default();
         Controller::scene(&mut app, viewport);
@@ -5281,29 +5243,8 @@ mod tests {
                 modifiers: 0,
             },
         );
-        assert!(Controller::effects(&mut app)
-            .iter()
-            .any(|e| matches!(e, ServerMessage::TogglePresentation)));
-        Controller::presentation(&mut app, true);
-        assert!(app.graphical.as_ref().unwrap().cell_mode);
-        assert!(app.graphical.as_ref().unwrap().can_play_video());
-        assert_eq!(app.view.cursor_path, cursor);
-        let cells = Controller::scene(
-            &mut app,
-            Viewport {
-                generation: 2,
-                ..viewport
-            },
-        );
-        assert!(cells.placements.is_empty());
-        Controller::presentation(&mut app, false);
-        Controller::scene(
-            &mut app,
-            Viewport {
-                generation: 3,
-                ..viewport
-            },
-        );
+        assert!(!app.supports_presentation_switch());
+        assert!(!app.graphical.as_ref().unwrap().cell_mode);
         assert_eq!(app.view.cursor_path, cursor);
     }
 
@@ -7158,7 +7099,7 @@ mod tests {
     }
 
     #[test]
-    fn rack_native_frames_preserve_pointer_projection_and_cell_fallback() {
+    fn rack_native_frames_preserve_pointer_projection_after_resize() {
         use starcore::terminal_graphics::renderer::{RenderMessage, Renderer};
         let mut renderer = Renderer::spawn().unwrap();
         for theme in [
@@ -7449,21 +7390,20 @@ mod tests {
                     }
                 }
             }
-            let cells = Viewport {
+            let resized = Viewport {
                 columns: 100,
                 rows: 30,
                 width: 1000,
                 height: 600,
                 generation: 2,
             };
-            Controller::presentation(&mut app, true);
-            Controller::scene(&mut app, cells);
+            Controller::scene(&mut app, resized);
             let regions = app.layout.last.as_ref().unwrap();
             assert_ne!(
                 regions.rect_of(ModuleId::Preview).y,
                 regions.rect_of(ModuleId::Operations).y
             );
-            assert!(!app.theme.graphical_rows);
+            assert!(app.theme.graphical_rows);
         }
     }
 
@@ -7965,7 +7905,7 @@ mod tests {
     }
 
     #[test]
-    fn cell_frontend_divider_drag_keeps_cell_coordinates() {
+    fn legacy_relay_pointer_keeps_logical_coordinates_without_pixel_layout() {
         let cfg = Config::default();
         let (core, fake) = crate::ui::fake::handle(cfg.core());
         let mut app = App::new(
@@ -7976,8 +7916,6 @@ mod tests {
             Graphics::disabled(),
         );
         app.enable_graphical();
-        app.graphical.as_mut().unwrap().pixel_layout = true;
-        Controller::presentation(&mut app, true);
         let viewport = Viewport::default();
         Controller::scene(&mut app, viewport);
         let preview = app.layout.last.as_ref().unwrap().rect_of(ModuleId::Preview);
@@ -9779,11 +9717,9 @@ mod tests {
         assert_eq!(app.scroll[&app.view.frame_id], top);
         let (single, lower, _) = geometry(&mut app, compact);
         assert!(lower.y >= single.y + single.height);
-        Controller::presentation(&mut app, true);
-        let cells = Controller::scene(&mut app, wide);
-        assert!(cells.list_page.is_none());
-        assert!(!app.layout.last.as_ref().unwrap().adaptive);
-        Controller::presentation(&mut app, false);
+        let restored = Controller::scene(&mut app, wide);
+        assert!(restored.list_page.is_some());
+        assert!(app.layout.last.as_ref().unwrap().adaptive);
         assert_eq!(geometry(&mut app, wide).1, resized);
         app.layout.focus_set(ModuleId::Preview);
         app.act(Action::ToggleView);

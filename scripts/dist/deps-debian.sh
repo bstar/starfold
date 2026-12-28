@@ -22,7 +22,7 @@ fi
 apt-get update -qq
 apt-get install -y -qq --no-install-recommends \
   ca-certificates curl file git xz-utils \
-  build-essential pkg-config clang libclang-dev libasound2-dev \
+  build-essential pkg-config clang libclang-dev libasound2-dev libwayland-dev libxkbcommon-dev libx11-dev libxcursor-dev libxi-dev libxrandr-dev \
   libavcodec-dev libavformat-dev libavutil-dev libavfilter-dev \
   libswscale-dev libswresample-dev
 

@@ -1,42 +1,4 @@
-//! The window: the loop, and everything that holds state between frames.
-//!
-//! Synchronous, like STAR/CORD's: draw, poll for a frame's worth of time,
-//! act, repeat. The fold core is on its own two threads and this never sees
-//! a future; it drains events once a frame and reads the truth out of
-//! [`crate::fold::state::State`] behind a read lock it drops before drawing.
-//!
-//! ## The order of a frame
-//!
-//! 1. [`App::tick`]: drain events, fold a fresh [`Note`] and a conflict
-//!    overlay into place, then [`App::refresh`] if the version moved;
-//! 2. [`LayoutState::regions`] once, kept in `layout.last`;
-//! 3. [`App::draw`];
-//! 4. poll, and dispatch whatever arrived.
-//!
-//! ## Key dispatch, outermost first
-//!
-//! overlay → the `/` filter's text entry → a `g` waiting for its second key
-//! → the focused module's own bindings → the global table. See
-//! `ui/keymap.rs`'s module doc, which this mirrors exactly -- the state that
-//! decides which layer a key lands in (is an overlay open, is the filter
-//! being typed, was `g` just pressed) lives here, in [`App`]; every function
-//! in `keymap.rs` itself is a pure function of one key.
-//!
-//! ## One read lock
-//!
-//! [`App::refresh`] is the only place [`crate::fold::handle::Handle::state`]
-//! is held for longer than it takes to clone a handful of small values out
-//! of it: everything a frame draws is copied into [`ViewData`] while the
-//! guard is up, and the guard is dropped before anything else happens. A
-//! worker takes the write lock to fold its own result in, and a read guard
-//! held across a draw or a channel send would stall it.
-//!
-//! ## Graphics before the terminal
-//!
-//! [`Graphics::probe_if_tty`] writes a capability query and reads the answer
-//! off stdin, which only works before raw mode is on -- see
-//! `starcore::term::init`'s own doc and `docs/graphics.md`. So it happens in
-//! [`App::run`], before [`starcore::term::init`], never inside [`App::new`].
+//! Shared controller for the desktop window and graphical relay.
 
 mod dnd;
 mod editing;
@@ -56,10 +18,8 @@ use std::time::{Duration, Instant};
 use anyhow::Result;
 use starcore::chrome::header;
 use starcore::crossterm::event::{
-    self, Event as TermEvent, KeyCode, KeyEvent, KeyEventKind, MouseButton, MouseEvent,
-    MouseEventKind,
+    KeyCode, KeyEvent, MouseButton, MouseEvent, MouseEventKind,
 };
-use starcore::crossterm::SynchronizedUpdate;
 use starcore::graphics::{Graphics, ImageId, Mode};
 use starcore::image::RgbaImage;
 use starcore::input::TextInput;
@@ -69,7 +29,6 @@ use starcore::ratatui::layout::Rect;
 use starcore::ratatui::style::{Modifier, Style};
 use starcore::ratatui::widgets::Widget as _;
 use starcore::ratatui_image::Image;
-use starcore::term::{self, Tui};
 
 use super::dnd as wire_dnd;
 use super::editor::Editor;
@@ -94,9 +53,6 @@ use crate::session;
 
 #[cfg(test)]
 mod audio_tests;
-
-/// One frame. Thirty per second is the same ceiling STAR/CORD settled on.
-pub const FRAME: Duration = Duration::from_millis(33);
 
 /// How many events one frame will take before it draws anyway. Events carry
 /// no state (see `fold/handle.rs`'s module doc), so whatever is left in the
@@ -1179,134 +1135,18 @@ impl App {
         app
     }
 
-    /// Take over the terminal and run until something says to stop.
-    ///
-    /// The probe is before `term::init` and the restore is before the result
-    /// is returned, so a failure inside the loop still leaves a usable
-    /// terminal behind -- see `docs/graphics.md`'s probe-before-raw-mode
-    /// rule.
-    pub fn run(
-        core: Handle,
-        cfg: Config,
-        cfg_path: PathBuf,
-        session_path: Option<PathBuf>,
-    ) -> Result<()> {
-        let graphics = Graphics::probe_if_tty(Mode::parse(&cfg.ui.graphics));
-        graphics.log_capabilities();
-        let mut app = App::new(core, cfg, cfg_path, session_path, graphics);
-
-        let mut term = term::init()?;
-        app.dnd_query();
-        let result = app.event_loop(&mut term);
-        app.editor = None;
-        app.stop_audio();
-        app.dnd_stop();
-        term::restore()?;
-
-        app.save_workspace(true);
-        app.session_writer = None;
-        app.tab_ui.clear();
-        app.core.send(Command::Shutdown);
-        result
+    #[cfg(feature = "native-window")]
+    pub(crate) fn take_repaint(&mut self) -> bool {
+        std::mem::take(&mut self.repaint)
     }
 
-    fn event_loop(&mut self, term: &mut Tui) -> Result<()> {
-        while !self.quit {
-            if let Some(op) = self.pending_elevated_delete.take() {
-                term::restore()?;
-                let authorization = std::process::Command::new("sudo")
-                    .args(["-v", "-p", "STAR/FOLD administrator password: "])
-                    .status();
-                *term = term::init()?;
-                self.repaint = true;
-                match authorization {
-                    Ok(status) if status.success() => {
-                        self.core.send(Command::QueueElevatedDelete(op))
-                    }
-                    Ok(_) => {
-                        self.note = Some((
-                            "Administrator authorization was cancelled or denied".into(),
-                            NoteLevel::Warning,
-                            Instant::now(),
-                        ));
-                    }
-                    Err(error) => {
-                        self.note = Some((
-                            format!("Could not run sudo: {error}"),
-                            NoteLevel::Error,
-                            Instant::now(),
-                        ));
-                    }
-                }
-            }
-            self.tick();
-
-            // Keep clears, graphics updates and cell diffs in one terminal
-            // frame. Otherwise a menu transition can expose the cleared
-            // screen, or half of the popup, before the draw has finished.
-            // Unsupported terminals ignore the synchronization sequences.
-            std::io::stdout().sync_update(|_| -> Result<()> {
-                if std::mem::take(&mut self.repaint) {
-                    // Terminal::clear queries the cursor and can time out
-                    // before the first frame. Resize invalidates the buffers
-                    // without that round trip, even at the same dimensions.
-                    term.resize(term.size()?.into())?;
-                }
-                term.draw(|f| {
-                    self.draw(f.area(), f.buffer_mut());
-                })?;
-                Ok(())
-            })??;
-
-            if event::poll(FRAME)? {
-                // OSC 72 file content arrives in 4 KiB chunks. Drain a
-                // bounded batch without delaying a repaint for seconds on a
-                // fast stream. More than one chunk still fits in each frame.
-                let batch_started = Instant::now();
-                for _ in 0..2048 {
-                    match event::read()? {
-                        TermEvent::Key(k) if k.kind == KeyEventKind::Press => self.key(k),
-                        TermEvent::Mouse(m) => self.mouse(m),
-                        TermEvent::Osc72(raw) => self.dnd_message(&raw),
-                        // A font zoom arrives as a resize, and it changes the
-                        // cell size any built protocol was sized for.
-                        TermEvent::Resize(..) => {
-                            self.layout.preview_resize = None;
-                            self.graphics.remeasure();
-                            self.audio_cell_size = transport_cell_size(&mut self.graphics);
-                            self.audio_graphics.clear(&mut self.graphics);
-                            self.repaint = true;
-                        }
-                        TermEvent::Paste(text) => {
-                            if self.picker_paste(&text) || self.extension_editor_paste(&text) {
-                                self.repaint = true;
-                            } else if self.editor.is_some()
-                                && self.layout.focus() == ModuleId::Preview
-                            {
-                                self.editor_paste(&text);
-                            } else if self.overlays.paste(&text) {
-                                self.repaint = true;
-                            } else if let Some(input) = self.filter.as_mut() {
-                                input.paste(&text);
-                                let text = input.text().to_string();
-                                self.core.send(Command::SetFilter(text));
-                            }
-                        }
-                        TermEvent::FocusLost => {
-                            self.layout.preview_resize = None;
-                        }
-                        TermEvent::FocusGained => {}
-                        _ => {}
-                    }
-                    if batch_started.elapsed() >= Duration::from_millis(16)
-                        || !event::poll(Duration::ZERO)?
-                    {
-                        break;
-                    }
-                }
-            }
+    #[cfg(feature = "native-window")]
+    pub(crate) fn request_window_close(&mut self) {
+        if self.picker.is_some() {
+            self.quit = true;
+        } else {
+            self.act(Action::Quit);
         }
-        Ok(())
     }
 
     fn native_animation_playback(&self) -> bool {
@@ -2225,7 +2065,7 @@ impl App {
             if let Some(action) = keymap::resolve_configured(k, &self.cfg.ui.shortcuts) {
                 if matches!(
                     action,
-                    Action::NextTheme | Action::PrevTheme | Action::TogglePresentation
+                    Action::NextTheme | Action::PrevTheme
                 ) || (action == Action::Quit
                     && k.modifiers
                         .contains(starcore::crossterm::event::KeyModifiers::CONTROL))
@@ -2941,31 +2781,6 @@ impl App {
 
             Action::NextPictureScale => self.cycle_picture_scale(),
 
-            Action::TogglePresentation => {
-                #[cfg(feature = "terminal-graphics")]
-                if let Some(state) = self.graphical.as_mut() {
-                    if state.presentation_switch {
-                        state.effects.push(
-                            starcore::terminal_graphics::protocol::ServerMessage::TogglePresentation,
-                        );
-                    } else {
-                        self.note = Some((
-                            "This frontend does not support live presentation switching".into(),
-                            NoteLevel::Warning,
-                            Instant::now(),
-                        ));
-                    }
-                }
-                #[cfg(not(feature = "terminal-graphics"))]
-                {
-                    self.note = Some((
-                        "This build supports cell presentation only".into(),
-                        NoteLevel::Warning,
-                        Instant::now(),
-                    ));
-                }
-                self.repaint = true;
-            }
             Action::NextTheme => self.cycle_theme(true),
             Action::PrevTheme => self.cycle_theme(false),
 
@@ -4070,7 +3885,7 @@ impl App {
             );
             return Ok("copied to local clipboard");
         }
-        crate::ui::clipboard::copy_text(text)
+        Err("Clipboard requires a desktop window".into())
     }
 
     // -- drawing --------------------------------------------------------

@@ -170,7 +170,6 @@ _everywhere_
 |---|---|
 | `F8`           | next theme |
 | `shift+F8`     | previous theme |
-| `F9`           | graphical / cells |
 
 ## application
 
@@ -211,10 +210,9 @@ right-click does the same by default; `[ui] right_click = false` disables physic
 | modules  | click a word          | what it says |
 | status   | click the bar         | open operations |
 
-Preview resizing works in cell and graphical presentation. The listing keeps
+Drag the Preview divider to resize it. The listing keeps
 its minimum height; moving outside the preview continues the captured drag.
-Release commits the height. Escape, a terminal resize or a presentation switch
-ends the gesture. In a wide graphical window, the Preview/Operations deck can
+Release commits the height. Escape or a window resize ends the gesture. In a wide graphical window, the Preview/Operations deck can
 also shrink below its automatic preferred height.
 
 ## Context menus

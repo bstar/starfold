@@ -167,7 +167,6 @@ pub enum Action {
     NextPictureScale,
 
     // -- appearance --
-    TogglePresentation,
     NextTheme,
     PrevTheme,
 
@@ -587,12 +586,6 @@ pub const BINDINGS: &[Binding] = &[
         label: "previous theme",
         group: "appearance",
     },
-    Binding {
-        action: Action::TogglePresentation,
-        keys: "F9",
-        label: "graphical / cells",
-        group: "appearance",
-    },
     // -- application -------------------------------------------------------
     Binding {
         action: Action::Help,
@@ -788,7 +781,6 @@ pub fn resolve_configured(k: KeyEvent, shortcuts: &crate::config::Shortcuts) -> 
     for (keys, action) in [
         (&shortcuts.next_theme, Action::NextTheme),
         (&shortcuts.previous_theme, Action::PrevTheme),
-        (&shortcuts.presentation, Action::TogglePresentation),
     ] {
         if starcore::keymap::alternatives(keys)
             .filter_map(starcore::keymap::KeySpec::parse)
@@ -800,7 +792,7 @@ pub fn resolve_configured(k: KeyEvent, shortcuts: &crate::config::Shortcuts) -> 
     resolve(k).filter(|a| {
         !matches!(
             a,
-            Action::NextTheme | Action::PrevTheme | Action::TogglePresentation
+            Action::NextTheme | Action::PrevTheme
         )
     })
 }
@@ -1021,10 +1013,9 @@ right-click does the same by default; `[ui] right_click = false` disables physic
         ));
     }
     out.push_str(
-        "\nPreview resizing works in cell and graphical presentation. The listing keeps
+        "\nDrag the Preview divider to resize it. The listing keeps
 its minimum height; moving outside the preview continues the captured drag.
-Release commits the height. Escape, a terminal resize or a presentation switch
-ends the gesture. In a wide graphical window, the Preview/Operations deck can
+Release commits the height. Escape or a window resize ends the gesture. In a wide graphical window, the Preview/Operations deck can
 also shrink below its automatic preferred height.
 
 ## Context menus
@@ -1412,10 +1403,6 @@ mod tests {
         for (key, action) in [
             (with(KeyCode::F(8), KeyModifiers::NONE), Action::NextTheme),
             (with(KeyCode::F(8), KeyModifiers::SHIFT), Action::PrevTheme),
-            (
-                with(KeyCode::F(9), KeyModifiers::NONE),
-                Action::TogglePresentation,
-            ),
         ] {
             assert_eq!(resolve_configured(key, &shortcuts), Some(action));
         }
