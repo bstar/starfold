@@ -19,7 +19,7 @@ grouped by what you are trying to do.
 
 - [Intelligent previews, file icons and archive actions](previews-and-archives.md)
 - [Archive formats](archive-formats.md): verified fixtures, codec limits and editing support.
-- [Terminal graphics](terminal-graphics.md): native presentation, SSH, media and pointer controls.
+- [Desktop and SSH](terminal-graphics.md) covers local windows and remote sessions.
 
 - [Themes](themes.md): the format, your own themes, and the `[fold]` roles.
 - [On the command line](cli.md): `starfold list`, which prints a directory
@@ -55,7 +55,7 @@ there:
 
 [HTML preview extension developer guide](../documentation/index.html) — Video, NVIM, protocol, themes and provider hierarchy.
 
-[Presentation modes and shortcuts](../documentation/presentation.html) describes live switching, F8/F9 and styled editor cells.
+[Desktop shortcuts](../documentation/presentation.html) covers themes and pane focus.
 
 For a coordinated local build, run `scripts/build-local.sh`. It builds FOLD and
 the sibling `staramp` checkout through their Nix devshells with locked, published

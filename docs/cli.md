@@ -1,14 +1,19 @@
 # The command line
 
 ```
-starfold [--verbose] [DIR]
+starfold [--verbose] [--session NAME] [DIR]
+starfold --play MOVIE
+starfold --capabilities
+starport fold --standalone --ssh HOST [DIR]
 starfold list DIR [--json] [--hidden] [--sort name|size|time|ext|created|accessed|type]
 ```
 
-`--verbose` raises the log level to debug. It goes to the log file at
-`~/.local/starfold/cache/starfold.log` and never to the terminal: the window
-owns the alternate screen, and `list` writes its report to stdout, which a
-script may be reading. `STARFOLD_LOG` overrides the filter entirely, with the
+`starfold` opens its own Rust desktop window. Use STAR/PORT for remote
+graphical sessions. The remote machine only needs the graphical controller
+and file access. The `list` and `update` commands run without a window.
+
+`--verbose` raises the log level to debug. Logs go to
+`~/.local/starfold/cache/starfold.log`. `STARFOLD_LOG` overrides the filter entirely, with the
 syntax `tracing`'s `EnvFilter` uses — `STARFOLD_LOG=starfold::fold::ops=trace`,
 for instance.
 

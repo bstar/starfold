@@ -5,7 +5,7 @@
 [![arch](https://github.com/bstar/starfold/actions/workflows/arch.yml/badge.svg?branch=main)](https://github.com/bstar/starfold/actions/workflows/arch.yml)
 [![license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-A terminal file manager in the STAR family. The directories you drill through
+A native Rust desktop file manager in the STAR family. The directories you drill through
 stack up behind you, the files you mark stay marked wherever you go, and
 file operations start immediately with progress and cancellation controls.
 
@@ -81,20 +81,14 @@ STAR/VAULT uses this interface for its backup-aware file selector.
   or undo a move/rename; `ctrl+z` opens Undo directly. Restore collisions offer
   an editable numbered name, and undo refuses changed items. See
   [recovery](docs/recovery-validation.md) for platform behavior and limits.
-- **Native drag and drop.** In terminals that support the [OSC 72 protocol](https://sw.kovidgoyal.net/kitty/dnd-protocol/),
-  drag files into Fold or Commander, between panes, or out to the desktop.
-  Remote sessions can transfer files over the terminal connection.
+- **Drag and drop.** Drag files between panes to choose a copy or move.
 - **Intelligent previews.** Music/video previews, Hayro-rendered PDF pages with
   zoom and text mode, archive contents, images, text and directory summaries.
   Other binary files show useful metadata. Unicode file-type icons appear in
   Fold, Commander and previews; no special font is required.
   Open an audio track to play it here using a separately installed,
   embedding-compatible STAR/AMP; without it, the existing opener still works.
-  In graphical SSH sessions, Preview's `audio: host` / `audio: local` toggle
-  (or `a` while the player is focused) chooses the remote or this computer's
-  speakers. Local streaming requires updated graphical FOLD builds on both
-  ends and a matching AMP helper on the host. The graphical Nix package bundles
-  that helper; ordinary terminal sessions retain host playback.
+  The graphical Nix package includes the AMP helper.
 - **File actions menu.** Press `c` with the Stack focused, click `actions` in its heading, Ctrl+click a
   file, or press Menu / Shift+F10 for creation, editing, compression, extraction
   and other file actions. “Copy current path” puts the open directory on the system clipboard.
@@ -128,68 +122,21 @@ STAR/VAULT uses this interface for its backup-aware file selector.
   everywhere the keyboard does.
 - **Linux and macOS.** x86_64 and aarch64 on Linux, Apple Silicon on macOS.
 
-## Terminal compatibility
+## Desktop and SSH
 
-For measured results with screenshots and theme comparisons, use the
-[reproducible Nix terminal lab](docs/terminal-lab.md).
+Run `starfold` to open a dedicated desktop window. On Linux the window uses
+Wayland or X11. A missing display produces an error. Use `starfold list` for
+scripts that only need a directory listing.
 
-**For the complete terminal feature set, use Kitty 0.47 or newer, directly
-or over SSH without a terminal multiplexer.** Its [OSC 72 drag-and-drop
-protocol](https://sw.kovidgoyal.net/kitty/dnd-protocol/) enables file gestures
-between panes, desktop applications and remote sessions. The other terminals
-below can provide much of the same visual experience, but native file drag and
-drop requires OSC 72; pasting a dropped filename is a different feature.
+For a graphical SSH session, run STAR/PORT on your desktop with STAR/FOLD
+installed on the remote machine.
 
-Checked against STAR/FOLD's implementation and upstream documentation on
-**2026-09-30**. This is a protocol compatibility assessment, not a claim that
-every emulator/version has passed interactive STAR/FOLD testing. Use current
-releases; older versions and terminal settings can change the results.
+```sh
+starport fold --standalone --ssh your-host
+```
 
-| Terminal | STAR/FOLD host platforms | Pixel image previews | Synchronized redraws | Copy text to local clipboard over SSH | Native file drag/drop, including SSH |
-| --- | --- | --- | --- | --- | --- |
-| **Kitty 0.47+** | Linux, macOS | [Kitty graphics](https://sw.kovidgoyal.net/kitty/graphics-protocol/) | Yes | [Yes](https://sw.kovidgoyal.net/kitty/clipboard/) | **[Yes, OSC 72](https://sw.kovidgoyal.net/kitty/dnd-protocol/)** |
-| **Ghostty** | Linux, macOS | [Kitty graphics](https://github.com/ghostty-org/ghostty/blob/main/README.md) | Yes | [Yes, policy dependent](https://ghostty.org/docs/vt/osc/52) | [Not implemented](https://github.com/ghostty-org/ghostty/issues/12852) |
-| **WezTerm** | Linux, macOS | [iTerm2 images](https://wezterm.org/imgcat.html) | [Yes](https://wezterm.org/escape-sequences.html#mode-functions) | [Yes](https://wezterm.org/escape-sequences.html#operating-system-command-sequences) | Not documented |
-| **iTerm2** | macOS | [iTerm2 images](https://iterm2.com/documentation-images.html) | Yes | [Yes, enable clipboard access](https://iterm2.com/documentation-preferences-general.html#selection) | Not documented |
-| **foot** | Linux / Wayland | [Sixel](https://gitlab.com/dnkl/foot/-/raw/master/README.md) | [Yes](https://gitlab.com/dnkl/foot/-/raw/master/doc/foot-ctlseqs.7.scd) | [Yes, policy dependent](https://gitlab.com/dnkl/foot/-/raw/master/README.md) | Not documented |
-| **Konsole** | Linux | [Kitty graphics / Sixel](https://github.com/KDE/konsole/blob/master/src/Vt102Emulation.cpp) | [Yes in recent versions](https://github.com/KDE/konsole/blob/master/src/Vt102Emulation.cpp) | [Yes in recent versions](https://github.com/KDE/konsole/blob/master/src/Vt102Emulation.cpp) | Not documented |
-| **Alacritty** | Linux, macOS | Character blocks only | [Yes, 0.13+](https://github.com/alacritty/alacritty/blob/master/CHANGELOG.md) | [Yes, allow OSC 52 copying](https://alacritty.org/config-alacritty.html#terminal) | Not documented |
-
-“Not documented” means OSC 72 support was not found in the reviewed upstream
-documentation/source; STAR/FOLD enables it only after a successful capability
-reply. Alacritty uses STAR/FOLD's half-block image fallback; upstream
-[does not provide Sixel](https://github.com/alacritty/alacritty/issues/910).
-[Synchronized redraws](https://gist.github.com/christianparpart/d8a62cc1ab659194337d73e399004036)
-keep each complete frame together to reduce menu flicker. Unsupported terminals
-normally ignore the synchronization commands and draw conventionally.
-
-### What works everywhere, and what depends on the terminal
-
-- **File management:** browsing, Commander, tabs, sorting/filtering, search,
-  operation progress, storage bars, permissions prompts and text previews do
-  not require Kitty. The terminals above provide color and mouse support for
-  menus, hover, wheel scrolling and scrollbars. Terminal or desktop shortcuts
-  must forward the keys/buttons to the app. No Nerd Font is required.
-- **Graphics:** leave `[ui] graphics = "auto"` for capability detection.
-  STAR/FOLD supports Kitty, iTerm2 and Sixel protocols and falls back to
-  character blocks when detection fails. These graphics also serve embedded
-  STAR/AMP artwork and controls; playback still requires a compatible STAR/AMP
-  executable. Image caching, background filesystem work and copy optimizations
-  apply independently of the terminal.
-- **SSH:** the local emulator controls graphics, redraws and clipboard access.
-  STAR/FOLD must run on the remote host. Copying a path or operation report uses
-  the terminal clipboard route; OSC 52 writes have no success acknowledgement
-  and can be rejected or size limited. Local desktop sessions use the system
-  clipboard instead. See [drag and drop](docs/drag-and-drop.md) for file transfers.
-- **tmux and other multiplexers:** they can filter graphics, clipboard, mouse
-  and drag/drop sequences. STAR/FOLD deliberately uses character-block images
-  under tmux in `auto` mode. A forced `graphics = "kitty"` requires correctly
-  configured passthrough and a compatible outer terminal; it does not enable
-  OSC 72. Run directly for the most complete experience.
-- **Other terminals:** keyboard file management remains usable, while graphical
-  previews, smooth redraws and remote clipboard copying depend on their protocol
-  support. A terminal accepting a desktop drop does not establish support for
-  STAR/FOLD file transfers.
+See [Desktop and SSH](docs/terminal-graphics.md) for launch options and the
+file chooser integration.
 
 ## What it does not do yet
 
@@ -217,17 +164,3 @@ most people want first:
 ## License
 
 MIT. See [LICENSE](LICENSE).
-
-
-## Graphical and cell presentations
-
-The default build uses a persistent controller with graphical presentation in
-supported Kitty terminals and cells elsewhere. F9 switches presentations live;
-F8 and Shift+F8 change themes. Alt+T and Alt+Shift+T remain aliases. Use
-`starfold --cells` or `starfold --graphical` for a launch override. See
-[presentation and shortcuts](documentation/presentation.html) and
-[terminal graphics](docs/terminal-graphics.md) for configuration and SSH use.
-
-PDF and video previews use bundled executable extensions. PDF pages are rendered
-with Hayro; independent providers can implement the same versioned protocol.
-See [Preview extensions](docs/preview-extensions.md) for configuration and controls.

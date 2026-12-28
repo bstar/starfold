@@ -1,3 +1,58 @@
+# Desktop and SSH
+
+STAR/FOLD opens a desktop window with Rust, eframe, wgpu and STAR/CORE.
+The local window runs the file manager controller in process. The graphical
+relay serves STAR/PORT clients and works without a display on the host.
+
+## Local windows
+
+```sh
+starfold ~/Pictures
+starfold --session work ~/projects
+starfold --play ./movie.mp4
+starfold --capabilities
+```
+
+Ordinary launches create independent workspaces. A named workspace uses its own
+saved state. The window handles keyboard, paste and pointer input directly.
+F8 and Shift+F8 change themes. The former cell presentation, F9 switch, Kitty
+bridge and terminal fallback have been retired. Old presentation settings
+are ignored. Use `starfold list DIR --json` to read a listing without a display.
+
+## Remote windows
+
+Install STAR/FOLD on the remote host and use STAR/PORT locally. The host
+must be reachable with a working SSH login and `starfold` on its PATH.
+
+```sh
+starport fold --standalone --ssh your-host
+starport fold --standalone --ssh your-host --session work
+starport fold --standalone --ssh your-host --session work --attach-only
+```
+
+STAR/PORT starts the host relay and displays the resulting graphical scenes.
+`starfold --sessions` on the host lists live graphical sessions.
+A build with `--no-default-features --features terminal-graphics` includes the
+graphical server without the local window. The feature name is retained for
+compatibility with existing packagers.
+
+## Portal file chooser
+
+The Playtronics file chooser passes the destination through `PT_PICKER_OUTPUT`.
+Save requests set `PT_SAVE_NAME`. Folder and multiple-file requests use
+`PT_PICK_DIRECTORY` and `PT_PICK_MULTIPLE`. The chooser renders its own native
+controls and never restores a workspace, Preview or Commander. Browse folders
+with the mouse or arrow keys, edit the filename, and click Save or press
+Ctrl+Enter. Existing files require a different name. Cancel or Escape closes
+the window without returning a path.
+
+## Historical terminal implementation
+
+The following notes describe the former terminal experiments and their
+verification. Their commands and compatibility claims apply to older builds.
+
+<details><summary>Archived terminal implementation notes</summary>
+
 # Native graphical STAR/FOLD inside Kitty
 
 This presentation uses the established STAR/FOLD controller with STAR/CORE's native
@@ -577,3 +632,5 @@ reported dropped frames or audio underruns. First-frame seek latency was
 upload, visible frame pacing and listening. CORE's ignored
 `real_file_preview_seek_diagnostic` test accepts `STAR_VIDEO_TEST_FILE`, optional
 `STAR_VIDEO_TEST_AUDIO=1`, and `STAR_VIDEO_TEST_NATIVE=1` for original-size comparison.
+
+</details>
