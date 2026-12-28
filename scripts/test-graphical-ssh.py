@@ -49,8 +49,21 @@ def video_play_pixel(scene):
         if component['kind'] != 'surface':
             continue
         nodes = component['surface']['nodes']
-        if not nodes or not nodes[0].get('text', '').startswith('Preview'):
+        if not any(n.get('text', '').lower().startswith('preview') for n in nodes):
             continue
+        # Native skins shape a whole label in the surface's pixel coordinates.
+        play = next((n['rect'] for n in nodes if n.get('text') == 'Play'), None)
+        if play:
+            for placement in scene['placements']:
+                if placement['source'] == component['rect']:
+                    target = placement['target']
+                    # The padded top inset belongs to the panel border.
+                    # Click inside the portion of Play in the header row.
+                    inset = placement.get('padding', {}).get('inset', 0)
+                    top = max(play['y'], inset)
+                    return [target['x'] + int((play['x'] + play['width']/2)
+                            * target['width'] / component['surface']['width']),
+                            target['y'] + (top + play['y'] + play['height']) // 2]
         for index in range(len(nodes) - 3):
             letters = nodes[index:index + 4]
             if ''.join(n.get('text', '') for n in letters) != 'Play':
@@ -182,6 +195,9 @@ LogLevel ERROR
                 if time.monotonic()>deadline:
                     raise RuntimeError((root/'sshd.log').read_text())
                 time.sleep(.02)
+        # Exercise the same row cache that STAR/PORT negotiates.
+        (root/'app').mkdir(exist_ok=True)
+        (root/'app/config.toml').write_text('[ui]\ntheme = "playtronics"\n')
         files = root/'files'
         files.mkdir()
         (files/'destination').mkdir()
@@ -193,7 +209,9 @@ LogLevel ERROR
             f'STARFOLD_DIR={root}/app',str(binary),'--graphical-relay','proof','--directory',str(files)])
         hello={'type':'hello','version':1,'client':'ssh-proof',
             'capabilities':{'image_transport':'kitty','pixel_geometry':'measured',
-                'pointer_precision':'cells','keyboard':True,'paste':True,'presentation_ack':True,'native_surfaces':True,'pixel_layout':True},
+                'pointer_precision':'cells','keyboard':True,'paste':True,'presentation_ack':True,'native_surfaces':True,'pixel_layout':True,
+                'list_page_v1':True,'native_skins':True,'physical_text':True,
+                'pixel_mouse':True,'cell_presentation':False},
             'viewport':
             {'columns':100,'rows':40,'width':1200,'height':800,'generation':1}}
         start=time.monotonic()
@@ -204,11 +222,20 @@ LogLevel ERROR
             c.get('label','').startswith('one') for c in m['scene']['components']))
         assert scene['scene'].get('placements'), 'Pixel layout was not negotiated over SSH'
         print(f'Headless SSH first listing: {(time.monotonic()-start)*1000:.1f} ms; scene {len(json.dumps(scene))} bytes',flush=True)
+        page = scene['scene'].get('list_page') or {}
+        assert page.get('atlas') and page['count'] <= 128, 'Missing bounded STAR/PORT row cache'
         timings=[]
         for number,code in enumerate(['down','char: ','down','char: ','char:y','home','enter','char:p'],1):
             start=time.monotonic()
             assert endpoint.key(number,code)
             timings.append((time.monotonic()-start)*1000)
+            if number == 1:
+                moved = endpoint.next(lambda m: m['type'] == 'scene'
+                    and (m['scene'].get('list_page') or {}).get('cursor') == 1)
+                current = moved['scene']['list_page']
+                assert current['listing'] == page['listing']
+                assert not current.get('atlas'), 'Cursor movement resent unchanged STAR/PORT rows'
+                print(f"Cursor update: {len(json.dumps(moved))} JSON bytes, reused row cache", flush=True)
         endpoint.detach()
         deadline=time.monotonic()+10
         while not (files/"destination/two ' quoted.bin").exists():
@@ -227,6 +254,11 @@ LogLevel ERROR
             videos=root/'videos';videos.mkdir();movie=videos/'movie.mp4'
             subprocess.run(['ffmpeg','-v','error','-f','lavfi','-i','testsrc2=size=640x360:rate=30','-f','lavfi','-i','sine=frequency=400:sample_rate=48000','-t','8','-c:v','libx264','-c:a','aac','-y',str(movie)],check=True)
             video_command=' '.join(shlex.quote(s) for s in ['env','-u','DISPLAY','-u','WAYLAND_DISPLAY',f'STARFOLD_DIR={root}/video-app',str(binary),'--graphical-relay','video-proof','--directory',str(videos)])
+            # Keep the alternate rack theme covered by the video fixture.
+            (root/'video-app').mkdir(exist_ok=True)
+            (root/'video-app/config.toml').write_text('[ui]\ntheme = "catppuccin-mocha"\n')
+            for cap in ('list_page_v1','native_skins','physical_text','pixel_mouse','cell_presentation'):
+                hello['capabilities'].pop(cap, None)
             hello['capabilities'].update(video=True,local_media=False,animated_images=True)
             hello['client']='ssh-video-proof'
             endpoint=Endpoint(root/'ssh_config',video_command,hello)

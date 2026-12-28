@@ -29,6 +29,16 @@ finish() {
   pid=
 }
 launch
+# Exercise the window's real clipboard shortcut translation on a private display.
+xdotool key --delay 120 End ctrl+c Home Return
+sleep .3
+xdotool key ctrl+v
+for _ in {1..50}; do
+  [[ -f "$private/files/Folder/Document.pdf" ]] && break
+  sleep .1
+done
+test -f "$private/files/Folder/Document.pdf"
+test -f "$private/files/Document.pdf"
 xdotool key F9 q
 finish
 export PT_SAVE_NAME='example.txt' PT_PICKER_OUTPUT="$private/selection"
