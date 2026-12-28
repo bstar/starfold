@@ -66,6 +66,8 @@ pub struct Ui {
 impl Default for Ui {
     fn default() -> Self {
         Self {
+            // Older partial config files retain their original theme. Fresh
+            // installations write the explicit Workbench theme in TEMPLATE.
             theme: "catppuccin-mocha".into(),
             reduced_motion: false,
             graphical_palette: GraphicalPalette::Theme,
@@ -430,7 +432,7 @@ const TEMPLATE: &str = r#"# STAR/FOLD configuration.
 [ui]
 # "system" follows the desktop. Or name one of the built-in themes; F8 and
 # Shift+F8 cycle through them while it is running. Alt+T remains an alias.
-theme = "catppuccin-mocha"
+theme = "playtronics"
 # Shared AMP pane colors resolved from the selected theme, or "classic".
 graphical_palette = "theme"
 # Graphical workspace navigation: numbered_sessions or sidebar.
@@ -637,9 +639,11 @@ mod tests {
     }
 
     #[test]
-    fn the_template_parses_as_the_defaults() {
+    fn fresh_configs_enable_workbench_and_keep_other_defaults() {
         let parsed: Config = toml::from_str(TEMPLATE).expect("the template must parse");
-        assert_eq!(parsed, Config::default());
+        let mut fresh = Config::default();
+        fresh.ui.theme = "playtronics".into();
+        assert_eq!(parsed, fresh);
     }
 
     /// The name is written into `config.toml` by `z` and read back on the

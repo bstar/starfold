@@ -147,7 +147,7 @@ fn swap_control(c: &mut Canvas<'_>, d: &Desk, menu: u16, center: i32, hovered: b
         R::new(start as u16, y, (end - start) as u16, h)
     };
     let mid = menu / 2;
-    let rose = starcore::theme::color::Rgb::new(245, 179, 199);
+    let rose = d.title;
     let ink = rack::hex(if hovered { rose } else { rose.mix(d.face, 0.20) });
     if hovered {
         let bg = rack::hex(d.face.mix(rose, 0.16));
@@ -927,6 +927,12 @@ impl App {
                     1 => "1 item".to_string(),
                     n => format!("{n} items"),
                 };
+                let per_pane_filter = self.commander && available >= 360;
+                let count = if per_pane_filter {
+                    let query = &self.panes[pane].filter;
+                    if query.is_empty() { "Filter   /".to_owned() }
+                    else { format!("{} matches", view.rows.len()) }
+                } else { count };
                 let w = if available > 280 { desk::width(&count, SMALL, false) + 12 } else { 0 };
                 let head_y = c.band(list.y - 1).0;
                 if head_y > menu {
@@ -954,7 +960,14 @@ impl App {
                     desk::label_centered(&mut c.surface, up, "↑", d.ink, FONT, true);
                 }
                 c.hits.push((c.cells(up, tool_rows.0, tool_rows.1), RackHit::Pane(pane, Action::Pop)));
-                if w > 0 {
+                if per_pane_filter {
+                    let face = R::new(right - w - PAD, tool_y, w, tall);
+                    c.surface.fill(face, &rack::hex(d.field), 4);
+                    let ink = if self.panes[pane].filter.is_empty() { d.dim } else { d.title };
+                    desk::label_centered(&mut c.surface, face, count, ink, 11, false);
+                    c.hits.push((c.cells(face, tool_rows.0, tool_rows.1),
+                        RackHit::Pane(pane, Action::Filter)));
+                } else if w > 0 {
                     desk::label_right(&mut c.surface, R::new(right-w-PAD, tool_y, w, tall), count, d.dim, SMALL, false);
                 }
                 let start = balance::LABEL_X - (PAD - 2);
@@ -1260,7 +1273,7 @@ impl App {
                     (d.ink, d.dim)
                 };
                 if d.outline() && marked && h >= 6 {
-                    surface.fill(R::new(x0 + 4, y + (h - 5) / 2, 5, 5), &rack::hex(d.mint()), 1);
+                    surface.fill(R::new(x0 + 4, y + (h - 5) / 2, 5, 5), &rack::hex(d.title), 1);
                 }
                 let mut type_ink = meta;
                 if balance && row.kind == Kind::Dir {
@@ -1281,7 +1294,7 @@ impl App {
                     R::new(x0 + pad + 24, y, name_width.saturating_sub(pad + 30), h),
                     row.name.trim_end_matches('/'),
                     ink,
-                    FONT,
+                    if balance { SMALL } else { FONT },
                     marked,
                 );
                 if size_width > 0 {

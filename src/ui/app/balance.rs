@@ -3,7 +3,7 @@
 use super::*;
 
 // One gutter for Places, the parent folder and the file list, independent
-// of Kitty's cell width.
+// of the frontend’s logical column width.
 pub(super) const ICON_X: u16 = 16;
 pub(super) const LABEL_X: u16 = ICON_X + 24;
 
@@ -13,7 +13,7 @@ impl App {
         if menu < 26 {
             return;
         }
-        let h = (menu - 12).min(32);
+        let h = (menu - 12).min(26);
         let y = (menu - h) / 2;
         c.surface.fill(
             R::new(0, menu - 1, c.surface.width, 1),
@@ -59,7 +59,14 @@ impl App {
                 };
                 let top = y + (h - 14) / 2;
                 if label == "Places" {
-                    d.folder(&mut c.surface, ICON_X, top);
+                    // STAR/WM's FOLD mark, drawn as five small native rectangles.
+                    let ink = rack::hex(d.title);
+                    for (dx, dy, w, height) in [
+                        (0, 0, 6, 2), (0, 2, 16, 2), (0, 6, 2, 6),
+                        (14, 6, 2, 6), (0, 12, 16, 2),
+                    ] {
+                        c.surface.fill(R::new(ICON_X + dx, top + dy, w, height), &ink, 0);
+                    }
                     let a = x + w - 19;
                     for i in 0..4 {
                         for dx in [i, 6 - i] {
@@ -101,10 +108,27 @@ impl App {
                     R::new(label_x, y, (x + w).saturating_sub(label_x), h),
                     label,
                     color,
-                    14,
+                    SMALL,
                     false,
                 );
                 c.hits.push((c.cells(face, c.rect.y, 2), hit));
+                x += w + 8;
+            }
+        }
+        // These commands belong to the active pane, including when the
+        // toolbar itself is drawn across both halves of a split window.
+        if pane == 0 && !compact {
+            let reserve = if last { 320 } else { 32 };
+            for (label, action, pressed) in [
+                ("New folder", Action::NewFolder, false),
+                ("Preview", Action::TogglePreview, self.layout.preview_open),
+            ] {
+                let w = desk::width(label, FONT, false) + 26;
+                if x + w + reserve > end {
+                    break;
+                }
+                c.push_button(d, R::new(x, y, w, h), label, RackHit::Action(action),
+                    pressed, (c.rect.y, 2));
                 x += w + 8;
             }
         }

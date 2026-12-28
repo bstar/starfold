@@ -7530,6 +7530,14 @@ mod tests {
         app.tick();
         let left = app.panes[0].dir.clone();
         let right = app.panes[1].dir.clone();
+        Controller::scene(&mut app, viewport);
+        let workbench = &app.graphical.as_ref().unwrap().rack_hits;
+        for action in [Action::NewFolder, Action::TogglePreview] {
+            assert!(workbench.iter().any(|(_, hit)| matches!(hit, RackHit::Action(a) if *a == action)));
+        }
+        for pane in [0, 1] {
+            assert!(workbench.iter().any(|(_, hit)| matches!(hit, RackHit::Pane(p, Action::Filter) if *p == pane)));
+        }
         for active in [0, 1] {
             Controller::scene(&mut app, viewport);
             let halves: Vec<_> = app.graphical.as_ref().unwrap().rack_hits.iter()
