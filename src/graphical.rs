@@ -329,7 +329,7 @@ pub fn main() -> Result<()> {
     crate::PATHS.init_private_dirs();
     let _log = starcore::logging::init(&crate::PATHS, true)?;
     let saved = root.join(format!("{name}.toml"));
-    if !saved.exists() {
+    if crate::picker_output().is_none() && !saved.exists() {
         // Restore a snapshot, never the live controller or its writable state.
         // This also migrates the former local/default workspaces without losing
         // pane dimensions or a remembered movie position.

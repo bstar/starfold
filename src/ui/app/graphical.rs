@@ -3134,6 +3134,21 @@ impl Controller for App {
         scene
     }
     fn input(&mut self, input: Input) {
+        if self.picker.is_some() {
+            match input {
+                Input::Key { code, modifiers } => {
+                    if let Some(code) = key_code(&code) {
+                        self.key(KeyEvent::new(code, starcore::crossterm::event::KeyModifiers::from_bits_truncate(modifiers)));
+                    }
+                }
+                Input::Pointer { action, button, x, y, modifiers, .. } => {
+                    self.graphical_pointer(&action, button, x, y, modifiers);
+                }
+                Input::Paste { text } => { self.picker_paste(&text); }
+                _ => {}
+            }
+            return;
+        }
         let _chrome =
             starcore::chrome::frame::padding_scope(self.graphical.as_ref().unwrap().padded_chrome);
         let _rack = panels::stack::rack_scope(

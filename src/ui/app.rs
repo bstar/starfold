@@ -43,6 +43,7 @@ mod editing;
 mod file_actions;
 #[cfg(feature = "terminal-graphics")]
 mod graphical;
+mod picker;
 mod preview_extensions;
 mod rows;
 mod workspace;
@@ -263,6 +264,7 @@ fn place_items(state: &crate::fold::State) -> Vec<super::places::PlaceItem> {
 }
 
 pub struct App {
+    picker: Option<picker::Picker>,
     update_notices: Option<crate::updates::Notices>,
     pending_update_notices: std::collections::VecDeque<Vec<String>>,
     row_radius: usize,
@@ -1067,7 +1069,10 @@ impl App {
         let layout = LayoutState::new(cfg.ui.preview_rows, cfg.ui.ops_rows, cfg.ui.fold_rows);
         let audio_cell_size = transport_cell_size(&mut graphics);
 
+        let picker = picker::Picker::from_env();
+        let session_path = session_path.filter(|_| picker.is_none());
         let mut app = Self {
+            picker,
             row_radius: 24,
             #[cfg(feature = "terminal-graphics")]
             graphical: None,
@@ -1167,6 +1172,9 @@ impl App {
             app.cfg_path.with_file_name("bookmarks.toml"),
         ));
         app.init_workspaces();
+        if app.picker.is_some() {
+            app.layout.preview_open = false;
+        }
         app.refresh();
         app
     }
@@ -1270,7 +1278,7 @@ impl App {
                             self.repaint = true;
                         }
                         TermEvent::Paste(text) => {
-                            if self.extension_editor_paste(&text) {
+                            if self.picker_paste(&text) || self.extension_editor_paste(&text) {
                                 self.repaint = true;
                             } else if self.editor.is_some()
                                 && self.layout.focus() == ModuleId::Preview
@@ -2178,7 +2186,12 @@ impl App {
 
     // -- keys -------------------------------------------------------------
 
-    pub fn key(&mut self, k: KeyEvent) {
+    pub fn key(&mut self, event: KeyEvent) {
+        if self.picker.is_some() {
+            self.picker_key(event);
+            return;
+        }
+        let k = event;
         self.layout.preview_resize = None;
         self.refresh();
         if !self.overlays.is_open()
@@ -3170,6 +3183,10 @@ impl App {
     // -- the mouse ----------------------------------------------------------
 
     pub fn mouse(&mut self, m: MouseEvent) {
+        if self.picker.is_some() {
+            self.picker_mouse(m);
+            return;
+        }
         let Some(regions) = self.layout.last.clone() else {
             return;
         };
@@ -4063,6 +4080,10 @@ impl App {
     // -- drawing --------------------------------------------------------
 
     pub fn draw(&mut self, area: Rect, buf: &mut Buffer) {
+        if self.picker.is_some() {
+            self.draw_picker(area, buf);
+            return;
+        }
         if let Some((id, action)) = self.archive_resolution {
             let status = self
                 .core

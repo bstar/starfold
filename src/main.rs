@@ -204,6 +204,10 @@ fn run_tui(dir: Option<PathBuf>) -> Result<()> {
     ui::app::App::run(core, cfg, config_path, Some(session_path))
 }
 
+fn picker_output() -> Option<PathBuf> {
+    std::env::var_os("PT_PICKER_OUTPUT").map(PathBuf::from)
+}
+
 fn window_parts(
     dir: Option<PathBuf>,
     session_override: Option<PathBuf>,
@@ -217,7 +221,11 @@ fn window_parts(
     let cfg = config::Config::load(&config_path)?;
 
     let session_path = session_override.unwrap_or(PATHS.session_file()?);
-    let session = session::load(&session_path);
+    let session = if picker_output().is_some() {
+        session::Session::default()
+    } else {
+        session::load(&session_path)
+    };
 
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let explicit = dir.clone();
