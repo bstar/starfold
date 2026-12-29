@@ -11,6 +11,17 @@ active pane; clicking a pane focuses it. Each pane remembers its own directory,
 cursor and filter. The preview follows the active pane, and the operations
 queue is shared between views.
 
+In the Playtronics Workbench, use the grid and list buttons beside each
+path to change that pane's view. For example, put a photo grid on the left
+and the destination folder in list view on the right. Swapping panes moves
+the view with the directory. Switching views keeps your marks and cursor.
+Grid mode requests thumbnails for up to 48 visible entries per pane.
+It uses icons for unsupported files, unavailable artwork and clients without
+native sprite support.
+
+Open Places and select Local for quick access to pinned folders and devices
+in the wider dropdown. The Saved and USB tabs retain the full lists.
+
 In Commander, `space` marks entries in the active directory. `y` (or `yy`)
 yanks those entries, or the highlighted entry when nothing is marked. Switch
 to the destination pane and press `p` to queue a copy there. `m` still queues

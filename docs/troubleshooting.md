@@ -2,6 +2,30 @@
 
 The usual suspects, in the order people hit them.
 
+## Movie Preview shows the picture before the sound on Linux
+
+If you use PipeWire's ALSA plugin, try a smaller output buffer for the local
+STAR/FOLD process. Save the following rule in
+`~/.config/pipewire/client.conf.d/90-starfold.conf` and reopen STAR/FOLD.
+The rule matches the executable name and leaves the system audio server running.
+
+```text
+# Limit the ALSA playback queue only for the STAR/FOLD movie player.
+alsa.rules = [
+    { matches = [ { application.process.binary = "starfold" } ]
+      actions = { update-props = {
+          alsa.period-bytes = 1024
+          alsa.buffer-bytes = 4096
+      } }
+    }
+]
+```
+
+These byte counts were tested with a stereo 48 kHz virtual output. Actual
+latency depends on sample format, channel count, and the device. If you hear
+crackling, double both values or remove the rule and reopen STAR/FOLD.
+For SSH playback the audio client runs in STAR/PORT, outside this rule.
+
 ## There is no picture in the preview, only blocks
 
 The terminal has no graphics protocol, or the detection could not see through
