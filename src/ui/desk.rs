@@ -6,6 +6,10 @@ use starcore::theme::color::Rgb;
 
 use starcore::theme::desktop::Chrome as Desktop;
 
+pub(crate) fn graphite(value: u32) -> Rgb {
+    Rgb::new((value >> 16) as u8, (value >> 8) as u8, value as u8)
+}
+
 /// Outline is local to FOLD. Keep CORE's desktop ids intact for AMP.
 #[derive(Clone, Copy, Debug, PartialEq, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -91,10 +95,10 @@ impl Desk {
                     field: p.inset,
                     list: p.inset,
                     select: p.selected_bg(p.inset),
-                    select_ink: p.accent,
+                    select_ink: graphite(0xf6f7f8),
                     title: p.accent,
                     title_ink: p.accent,
-                    folder: pastel([0xff, 0xc3, 0x99], p.accent),
+                    folder: graphite(0xc8b699),
                     trough: p.inset,
                 }
             }
@@ -256,10 +260,10 @@ impl Desk {
     /// inside its bevel.
     pub fn button_face(&self, s: &mut Surface, r: R, pressed: bool) -> R {
         if self.outline() {
-            let line = if pressed { self.title } else { self.shadow };
-            s.fill(r, &hex(line), 5);
+            let line = if pressed { graphite(0x454b51) } else { self.shadow };
+            s.fill(r, &hex(line), 3);
             let body = inset(r, 1);
-            s.fill(body, &hex(if pressed { self.select } else { self.face }), 4);
+            s.fill(body, &hex(if pressed { graphite(0x30353a) } else { self.face }), 2);
             return body;
         }
         if self.next() {
@@ -404,6 +408,7 @@ impl Desk {
             FileType::Code => pastel([130, 219, 255], self.title),
             _ => self.dim,
         };
+        let ink = self.dim.mix(ink, 0.33);
         match kind {
             FileType::Video => {
                 self.frame(s, R::new(x+1, y+1, 14, 12), ink, ink);

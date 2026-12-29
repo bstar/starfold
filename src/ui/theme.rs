@@ -241,6 +241,7 @@ impl Fold {
 /// `&*theme`.
 #[derive(Debug, Clone)]
 pub struct Theme {
+    pub(crate) workspace_accent: Option<Rgb>,
     core: Core,
     pub fold: Fold,
     pub(crate) graphical_rows: bool,
@@ -349,11 +350,11 @@ impl Resolve for Theme {
             && (file.meta.name.eq_ignore_ascii_case("playtronics") || playtronics::system_active())
         {
             if let Ok(outline) = ThemeFile::parse(include_str!("../../themes/playtronics.toml")) {
-                return Self::resolve_file(&playtronics::tinted(&outline, playtronics::current()));
+                return playtronics::resolve(&outline, playtronics::current());
             }
         }
         if file.meta.id == "playtronics" {
-            return Self::resolve_file(&playtronics::tinted(file, playtronics::current()));
+            return playtronics::resolve(file, playtronics::current());
         }
         Self::resolve_file(file)
     }
@@ -365,7 +366,7 @@ impl Resolve for Theme {
 
 impl Theme {
     pub fn playtronics_changed(&self) -> bool {
-        self.core.id == "playtronics" && self.core.accent != playtronics::current()
+        self.workspace_accent.is_some_and(|accent| accent != playtronics::current())
     }
 
     fn resolve_file(file: &ThemeFile) -> Self {
@@ -413,6 +414,7 @@ impl Theme {
         Self {
             #[cfg(feature = "terminal-graphics")]
             cell_fold: fold.clone(),
+            workspace_accent: None,
             #[cfg(feature = "terminal-graphics")]
             graphical_palette,
             #[cfg(feature = "terminal-graphics")]

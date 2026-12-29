@@ -195,8 +195,8 @@ fn view_switch(c: &mut Canvas<'_>, d: &Desk, menu: u16, commander: bool, start: 
         let left = if i == 0 { x } else { x + widths[0] };
         let r = R::new(left + 2, y + 2, widths[i] - 4, h - 4);
         if active {
-            c.surface.fill(r, &rack::hex(d.face.mix(d.title,0.10)), 3);
-            c.surface.nodes.push(Primitive::Border{rect:r,color:rack::hex(d.title),radius:3});
+            c.surface.fill(r, &rack::hex(desk::graphite(0x30353a)), 3);
+            c.surface.nodes.push(Primitive::Border{rect:r,color:rack::hex(desk::graphite(0x454b51)),radius:3});
             if let Some(start) = cue {
                 let remaining = 128 - start.elapsed().as_millis().min(128) as u32;
                 let width = (u32::from(r.width) * remaining / 128) as u16;
@@ -206,11 +206,11 @@ fn view_switch(c: &mut Canvas<'_>, d: &Desk, menu: u16, commander: bool, start: 
                 }
             }
         }
-        let color = if active { d.title } else { d.dim };
+        let color = if active { d.select_ink } else { d.dim };
         let icon = if compact { left + (widths[i] - 14) / 2 } else { left + 15 };
         let top = y + (h - 10) / 2;
         c.surface.fill(R::new(icon, top, 14, 10), &rack::hex(color), 2);
-        c.surface.fill(R::new(icon + 1, top + 1, 12, 8), &rack::hex(if active { d.face.mix(d.title,0.10) } else { d.field }), 1);
+        c.surface.fill(R::new(icon + 1, top + 1, 12, 8), &rack::hex(if active { desk::graphite(0x30353a) } else { d.field }), 1);
         if i == 1 {
             c.surface.fill(R::new(icon + 6, top, 2, 10), &rack::hex(color), 0);
         }
@@ -945,9 +945,9 @@ impl App {
                         let face = R::new(x, tool_y, 28, tall);
                         let active = grid == tiles;
                         if active {
-                            c.surface.fill(face, &rack::hex(d.face.mix(d.title,0.12)), 4);
+                            c.surface.fill(face, &rack::hex(desk::graphite(0x30353a)), 3);
                         }
-                        let ink = rack::hex(if active {d.title} else {d.dim});
+                        let ink = rack::hex(if active {d.select_ink} else {d.dim});
                         let y = tool_y + tall.saturating_sub(12)/2;
                         if tiles {
                             for n in 0..4 {
@@ -965,9 +965,7 @@ impl App {
                     }
                 }
                 if view.focused {
-                    c.surface.fill(R::new(0,menu,c.surface.width,2),&rack::hex(d.title),0);
-                    let h = tall.min(17);
-                    c.surface.fill(R::new(5, tool_y+(tall-h)/2, 3, h), &rack::hex(d.title), 2);
+                    c.surface.fill(R::new(0,tool_y+tall,c.surface.width,1),&rack::hex(desk::graphite(0x808b95)),0);
                 }
                 let back = if available >= 360 { 28 } else { 0 };
                 if back != 0 {
@@ -1085,7 +1083,7 @@ impl App {
                         &mut c.surface,
                         R::new(x, inner.y, w, inner.height),
                         label.as_str(),
-                        if current && balance { d.title } else if current { d.ink } else { d.dim },
+                        if current && balance { d.select_ink } else if current { d.ink } else { d.dim },
                         size,
                         current,
                     );
@@ -1275,8 +1273,7 @@ impl App {
                     surface
                         .fill(R::new(x0, y, available, h), &rack::hex(d.select), 0);
                     if balance {
-                        surface.fill(R::new(0, y, available, h), &rack::hex(d.list.mix(d.title, 0.10)), 0);
-                        surface.nodes.push(Primitive::Border {rect:R::new(0,y,available,h),color:rack::hex(d.title),radius:2});
+                        surface.fill(R::new(x0, y, 2, h), &rack::hex(desk::graphite(0xa5b5c3)), 0);
                     } else {
                         d.focus(surface, R::new(x0, y, available, h));
                     }

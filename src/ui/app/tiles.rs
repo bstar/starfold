@@ -46,18 +46,18 @@ pub(super) fn draw(
         let marked = row.mark == Mark::Marked;
         let face = R::new(r.x + 3, r.y + 2, r.width - 6, r.height - 4);
         let selected = marked || (current && view.focused);
-        let ink = if selected { d.title } else { d.ink };
+        let ink = if selected { d.select_ink } else { d.ink };
         let fill = if selected {
-            d.list.mix(d.title, 0.11)
+            d.select
         } else {
             d.list.mix(d.face, 0.5)
         };
-        c.surface.fill(face, &rack::hex(fill), 4);
+        c.surface.fill(face, &rack::hex(fill), 3);
         if current || marked {
             c.surface.nodes.push(Primitive::Border {
                 rect: face,
-                color: rack::hex(if selected { d.title } else { d.shadow }),
-                radius: 4,
+                color: rack::hex(if selected { desk::graphite(0x798692) } else { d.shadow }),
+                radius: 3,
             });
         }
         let caption = face.height.min(21);
@@ -94,12 +94,12 @@ pub(super) fn draw(
                 }
             }
         }
-        if marked {
-            c.surface.fill(
-                R::new(face.x + face.width - 13, face.y + 4, 9, 9),
-                &rack::hex(d.title),
-                5,
-            );
+        if marked && face.width >= 18 && face.height >= 18 {
+            let badge = R::new(face.x + face.width - 17, face.y + 4, 13, 13);
+            c.surface.fill(badge, &rack::hex(desk::graphite(0xe0e5e9)), 2);
+            for (dx, dy) in [(2,6),(3,7),(4,8),(5,7),(6,6),(7,5),(8,4),(9,3)] {
+                c.surface.fill(R::new(badge.x + dx, badge.y + dy, 2, 2), &rack::hex(d.list), 0);
+            }
         }
         desk::label_centered(
             &mut c.surface,

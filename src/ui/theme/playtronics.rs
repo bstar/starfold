@@ -129,13 +129,11 @@ fn accent(snapshot: &str, config: impl FnOnce() -> String, colors: impl FnOnce()
         .map_or(fallback, |(_, value)| rgb(*value))
 }
 
-pub(super) fn tinted(file: &ThemeFile, accent: Rgb) -> ThemeFile {
-    let mut file = file.clone();
-    file.app.accent = Some(accent);
-    if let Some(base) = &mut file.base16 {
-        base.base0D = accent;
-    }
-    file
+// Keep workspace identity in the mark. Selection and focus stay stable.
+pub(super) fn resolve(file: &ThemeFile, accent: Rgb) -> super::Theme {
+    let mut theme = super::Theme::resolve_file(file);
+    theme.workspace_accent = Some(accent);
+    theme
 }
 
 #[cfg(test)]
@@ -169,21 +167,20 @@ mod tests {
     }
 
     #[test]
-    fn every_palette_reaches_the_cells_and_native_cursor() {
-        use super::super::Theme;
+    fn workspace_colors_leave_graphite_selection_unchanged() {
         let file = ThemeFile::parse(include_str!("../../../themes/playtronics.toml")).unwrap();
         for &(name, value) in ACCENTS {
             let color = accent("", || format!("palette = {name}"), String::new);
             assert_eq!(color, rgb(value));
-            let palette = tinted(&file, color);
-            let base = palette.base16.unwrap();
-            assert_eq!(base.base0B, rgb(0x63D9B0));
-            assert_eq!(base.base0E, rgb(0xB9A0FF));
-            assert_eq!(base.base0A, rgb(0xFFC16C));
-            let theme = Theme::resolve_file(&palette);
-            assert_eq!(theme.core.accent, color);
+            let theme = resolve(&file, color);
+            assert_eq!(theme.workspace_accent, Some(color));
+            assert_eq!(theme.core.accent, rgb(0xB5BFC8));
             #[cfg(feature = "terminal-graphics")]
-            assert_eq!(theme.rack.desk().unwrap().select_ink, color);
+            {
+                let desk = theme.rack.desk().unwrap();
+                assert_eq!(desk.select, rgb(0x30363C));
+                assert_eq!(desk.select_ink, rgb(0xF6F7F8));
+            }
         }
     }
 

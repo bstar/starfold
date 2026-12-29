@@ -495,8 +495,13 @@ impl App {
         .with_physical_text();
         if let Some(d) = self.theme.rack.desk().filter(|d| d.outline()) {
             let rect = R::new(0,0,target.width,target.height);
-            let ink = if self.dnd.hover_allowed != 0 { d.title } else { d.dim };
-            surface.fill(rect, &rack::hex(d.list.mix(ink,0.12)), 0);
+            let (ink, fill) = if self.dnd.hover_allowed != 0 {
+                use crate::ui::desk::graphite;
+                (graphite(0xbecdd9), graphite(0x35414b))
+            } else {
+                (d.dim, d.face)
+            };
+            surface.fill(rect, &rack::hex(fill), 0);
             surface.nodes.push(Primitive::Border{rect,color:rack::hex(ink),radius:3});
         }
         starcore::native_surface::classic::label(
@@ -712,8 +717,11 @@ impl App {
                     if self.layout.outline && !sidebar && items.len() == 1 && r.width >= 108 && r.height >= 20 {
                         use crate::ui::desk;
                         let top = r.y + (r.height-14)/2;
+                        let mark = self.theme.workspace_accent.map_or(p.accent, |accent| {
+                            desk::graphite(0x918e7a).mix(accent, 0.5)
+                        });
                         for (dx,dy,w,h) in [(0,0,6,2),(0,2,16,2),(0,6,2,6),(14,6,2,6),(0,12,16,2)] {
-                            c.surface.fill(R::new(r.x+14+dx,top+dy,w,h), &rack::hex(p.accent),0);
+                            c.surface.fill(R::new(r.x+14+dx,top+dy,w,h), &rack::hex(mark),0);
                         }
                         desk::label(&mut c.surface,R::new(r.x+38,r.y,r.width-40,r.height),"STAR/Fold",p.foreground,12,true);
                         let width = c.surface.width;
