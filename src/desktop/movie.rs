@@ -43,12 +43,24 @@ pub fn layer(scene: &Scene) -> Option<Layer> {
     })
 }
 
-#[derive(Default)]
+use eframe::{egui_wgpu::RenderState, wgpu};
+
 pub struct Movie {
     pub layer: Option<Layer>,
-    texture: Option<(String, egui::TextureHandle)>,
+    texture: Option<(String, wgpu::Texture)>,
+    display: presentation::Display,
+    state: RenderState,
 }
 impl Movie {
+    pub fn new(state: RenderState) -> Self {
+        Self {
+            layer: None,
+            texture: None,
+            display: presentation::Display::new(state.clone()),
+            state,
+        }
+    }
+
     pub fn paint(
         &mut self,
         painter: &egui::Painter,
@@ -65,24 +77,46 @@ impl Movie {
         }) = &self.layer
         else {
             self.texture = None;
+            self.display.clear();
             return;
         };
         if let Some((key, pixels)) = decoded.filter(|(key, _)| key == id) {
-            let image = egui::ColorImage::from_rgba_premultiplied(
-                [pixels.width() as usize, pixels.height() as usize],
-                pixels.as_raw(),
-            );
-            if let Some((name, texture)) = &mut self.texture {
-                *name = key;
-                texture.set(image, egui::TextureOptions::LINEAR);
-            } else {
-                self.texture = Some((
-                    key,
-                    painter
-                        .ctx()
-                        .load_texture("fold movie", image, egui::TextureOptions::LINEAR),
-                ));
+            // The decoder already supplies opaque RGBA. Upload it directly so a
+            // 4K frame need not pass through an extra 32 MiB ColorImage.
+            let size = wgpu::Extent3d {
+                width: pixels.width(),
+                height: pixels.height(),
+                depth_or_array_layers: 1,
+            };
+            if self.texture.as_ref().is_none_or(|(_, t)| t.size() != size) {
+                let texture = self.state.device.create_texture(&wgpu::TextureDescriptor {
+                    label: Some("STAR/FOLD movie"),
+                    size,
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: wgpu::TextureFormat::Rgba8Unorm,
+                    usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                    view_formats: &[],
+                });
+                self.display.update(
+                    painter.ctx(),
+                    presentation::FrameImage::Texture(texture.clone()),
+                );
+                self.texture = Some((key.clone(), texture));
             }
+            let (name, texture) = self.texture.as_mut().unwrap();
+            *name = key;
+            self.state.queue.write_texture(
+                texture.as_image_copy(),
+                pixels.as_raw(),
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(size.width * 4),
+                    rows_per_image: None,
+                },
+                size,
+            );
         }
         let Some((key, texture)) = &self.texture else {
             return;
@@ -95,13 +129,13 @@ impl Movie {
             area.min + pitch * Vec2::new(r.x as f32, r.y as f32),
             pitch * Vec2::new(r.width as f32, r.height as f32),
         );
-        let size = texture.size_vec2();
+        let size = Vec2::new(texture.width() as f32, texture.height() as f32);
         let scale =
             (bounds.width() / size.x).min(bounds.height() / size.y) * f32::from(*zoom) / 100.;
         painter
             .with_clip_rect(bounds.intersect(area).intersect(painter.clip_rect()))
             .image(
-                texture.id(),
+                self.display.id().unwrap(),
                 Rect::from_center_size(bounds.center(), size * scale),
                 Rect::from_min_max(Pos2::ZERO, Pos2::new(1., 1.)),
                 egui::Color32::WHITE,

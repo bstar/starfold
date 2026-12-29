@@ -47,7 +47,7 @@ pub fn run(mut app: App, play: Option<String>) -> Result<()> {
                 painter: presentation::Painter::new(state),
                 display: presentation::Display::new(state.clone()),
                 viewport: None,
-                movie: movie::Movie::default(),
+                movie: movie::Movie::new(state.clone()),
                 player: Frontend::new(true),
                 tx,
                 rx,
@@ -96,7 +96,9 @@ impl Window {
                     ..
                 } => {
                     mods = *modifiers;
-                    if !mods.alt && !mods.shift && (mods.ctrl || mods.mac_cmd)
+                    if !mods.alt
+                        && !mods.shift
+                        && (mods.ctrl || mods.mac_cmd)
                         && matches!(key, Key::C | Key::X | Key::V)
                     {
                         if *key == Key::V {
@@ -259,7 +261,19 @@ impl Window {
             }
         }
         let dirty = self.app.take_repaint();
-        if resized || input || dirty || self.painted.elapsed() >= self.app.frame_interval() {
+        // The movie texture advances independently of the file browser.
+        // Keep explicit invalidations immediate and refresh idle transport
+        // chrome at the playback status cadence.
+        let interval = self.app.frame_interval();
+        let interval = if self.movie.layer.is_some()
+            && self.player.video_playing()
+            && interval == Duration::from_millis(33)
+        {
+            Duration::from_millis(250)
+        } else {
+            interval
+        };
+        if resized || input || dirty || self.painted.elapsed() >= interval {
             let scene = self.app.scene(v);
             self.movie.layer = movie::layer(&scene);
             let image = self.painter.draw(&scene)?;
@@ -277,11 +291,12 @@ impl Window {
             );
             self.movie.paint(ui.painter(), area, v, decoded, texture);
         }
-        ctx.request_repaint_after(Duration::from_millis(if self.player.video_playing() {
-            10
+        if self.player.video_playing() {
+            // Vsync paces presentation. A timer here can miss the next refresh.
+            ctx.request_repaint();
         } else {
-            33
-        }));
+            ctx.request_repaint_after(Duration::from_millis(33));
+        }
         Ok(())
     }
 }
