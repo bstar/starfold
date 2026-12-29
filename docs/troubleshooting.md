@@ -2,29 +2,21 @@
 
 The usual suspects, in the order people hit them.
 
-## Movie Preview shows the picture before the sound on Linux
+## Sound and picture drift apart in Movie Preview
 
-If you use PipeWire's ALSA plugin, try a smaller output buffer for the local
-STAR/FOLD process. Save the following rule in
-`~/.config/pipewire/client.conf.d/90-starfold.conf` and reopen STAR/FOLD.
-The rule matches the executable name and leaves the system audio server running.
+Compare playback in a small Preview pane and in fullscreen. If the gap grows
+over time, check the frame conversion rate. With `STARFOLD_LOG=starcore::media=trace`
+set for a short run, compare the elapsed time between two `Video frame scheduled`
+lines with the difference between their `seconds` values. Compare within one
+continuous segment because seeking and changing audio tracks restart the decoder.
+A 24 fps movie has about 42 ms per frame for all decode and conversion work.
 
-```text
-# Limit the ALSA playback queue only for the STAR/FOLD movie player.
-alsa.rules = [
-    { matches = [ { application.process.binary = "starfold" } ]
-      actions = { update-props = {
-          alsa.period-bytes = 1024
-          alsa.buffer-bytes = 4096
-      } }
-    }
-]
-```
-
-These byte counts were tested with a stereo 48 kHz virtual output. Actual
-latency depends on sample format, channel count, and the device. If you hear
-crackling, double both values or remove the rule and reopen STAR/FOLD.
-For SSH playback the audio client runs in STAR/PORT, outside this rule.
+If you previously added `~/.config/pipewire/client.conf.d/90-starfold.conf`
+to force a small ALSA buffer, disable that rule by renaming it to
+`90-starfold.conf.disabled` and reopen STAR/FOLD. Fixed byte counts can leave
+too little time for a callback when switching to multichannel audio.
+Use PipeWire's negotiated buffer sizes. Stop a diagnostic run if repeated
+`POLLERR` messages appear, as they can fill the log quickly.
 
 ## There is no picture in the preview, only blocks
 
