@@ -184,7 +184,7 @@ fn view_switch(c: &mut Canvas<'_>, d: &Desk, menu: u16, commander: bool, start: 
     let widths = if compact { [36, 36] } else { widths };
     let total = widths[0] + widths[1];
     if h < 14 || end.saturating_sub(start) < total { return; }
-    let y = (menu - 2 - h) / 2;
+    let y = (menu - h) / 2;
     let x = end - total;
     let track = R::new(x, y, total, h);
     c.surface.fill(track, &rack::hex(d.field), 6);
@@ -207,7 +207,7 @@ fn view_switch(c: &mut Canvas<'_>, d: &Desk, menu: u16, commander: bool, start: 
             }
         }
         let color = if active { d.select_ink } else { d.dim };
-        let icon = if compact { left + (widths[i] - 14) / 2 } else { left + 15 };
+        let icon = if compact { left + (widths[i] - 14) / 2 } else { left + 12 };
         let top = y + (h - 10) / 2;
         c.surface.fill(R::new(icon, top, 14, 10), &rack::hex(color), 2);
         c.surface.fill(R::new(icon + 1, top + 1, 12, 8), &rack::hex(if active { desk::graphite(0x30353a) } else { d.field }), 1);
@@ -215,7 +215,7 @@ fn view_switch(c: &mut Canvas<'_>, d: &Desk, menu: u16, commander: bool, start: 
             c.surface.fill(R::new(icon + 6, top, 2, 10), &rack::hex(color), 0);
         }
         if !compact {
-            desk::label(&mut c.surface, R::new(icon + 21, y, widths[i] - 37, h), label, color, SMALL, false);
+            desk::label(&mut c.surface, R::new(icon + 22, y, widths[i] - 36, h), label, color, SMALL, false);
         }
         let (a, b) = if i == 0 { (cells.x, split) } else { (split, cells.right()) };
         c.hits.push((Rect::new(a, cells.y, b - a, cells.height), RackHit::View(i == 1)));
@@ -970,11 +970,11 @@ impl App {
                 let back = if available >= 360 { 28 } else { 0 };
                 if back != 0 {
                     let face = R::new(6,tool_y,back,tall);
-                    desk::label_centered(&mut c.surface,face,"←",d.ink,FONT,false);
+                    balance::navigation_arrow(&mut c.surface, face, balance::Direction::Left, d.ink);
                     c.hits.push((c.cells(face,tool_rows.0,tool_rows.1),RackHit::Pane(pane,Action::Back)));
                 }
                 let up = R::new(4 + back, tool_y, balance::LABEL_X - 8, tall);
-                desk::label_centered(&mut c.surface, up, "↑", d.ink, FONT, false);
+                balance::navigation_arrow(&mut c.surface, up, balance::Direction::Up, d.ink);
                 c.hits.push((c.cells(up, tool_rows.0, tool_rows.1), RackHit::Pane(pane, Action::Pop)));
                 if per_pane_filter {
                     let h = tall.min(26);
@@ -1200,6 +1200,8 @@ impl App {
 
             let available = x1.saturating_sub(x0);
             let pad = if balance { balance::ICON_X } else { PAD };
+            let name_inset = if balance { balance::LABEL_X } else { pad + 24 };
+            let gutter = if balance { balance::GAP } else { PAD };
             let size_width = if available >= 260 { 96 } else { 0 };
             let time_width = if available >= 520 { 96 } else { 0 };
             let kind_width = if available >= 380 { 72 } else { 0 };
@@ -1232,8 +1234,8 @@ impl App {
                     c.cells(head, list.y - 1, 1),
                     RackHit::Pane(pane, Action::SortBy(key)),
                 ));
-                let mut text_rect =
-                    R::new(x + if x == x0 { pad } else { PAD }, head_y, w.saturating_sub(PAD * 2), head_height);
+                let inset = if x == x0 && balance { name_inset } else { gutter };
+                let mut text_rect = R::new(x + inset, head_y, w.saturating_sub(inset + gutter), head_height);
                 if sort.key == key && text_rect.width > SORT_MARK * 2 {
                     // The sorted column carries its direction: up for the
                     // natural order, down reversed, on the side the label
@@ -1313,7 +1315,7 @@ impl App {
                 }
                 desk::label(
                     surface,
-                    R::new(x0 + pad + 24, y, name_width.saturating_sub(pad + 30), h),
+                    R::new(x0 + name_inset, y, name_width.saturating_sub(name_inset + if balance { gutter } else { 6 }), h),
                     row.name.trim_end_matches('/'),
                     ink,
                     if balance { SMALL } else { FONT },
@@ -1322,7 +1324,7 @@ impl App {
                 if size_width > 0 {
                     desk::label_right(
                         surface,
-                        R::new(size_x + PAD, y, size_width - PAD * 2, h),
+                        R::new(size_x + gutter, y, size_width - gutter * 2, h),
                         row.size.as_str(),
                         meta,
                         if balance { SMALL } else { FONT },
@@ -1332,7 +1334,7 @@ impl App {
                 if time_width > 0 {
                     desk::label(
                         surface,
-                        R::new(time_x + PAD, y, time_width - PAD - 4, h),
+                        R::new(time_x + gutter, y, time_width - gutter - 4, h),
                         row.time.as_str(),
                         meta,
                         if balance { SMALL } else { FONT },
@@ -1342,7 +1344,7 @@ impl App {
                 if kind_width > 0 {
                     desk::label(
                         surface,
-                        R::new(kind_x + PAD, y, kind_width - PAD - 4, h),
+                        R::new(kind_x + gutter, y, kind_width - gutter - 4, h),
                         if balance { row.ext.to_ascii_uppercase() } else { row.ext.clone() },
                         type_ink,
                         if balance { 10 } else { FONT },

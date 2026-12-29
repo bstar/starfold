@@ -44,7 +44,9 @@ pub(super) fn draw(
         };
         let current = index == view.cursor;
         let marked = row.mark == Mark::Marked;
-        let face = R::new(r.x + 3, r.y + 2, r.width - 6, r.height - 4);
+        // Inset only the artwork. The full cell remains clickable.
+        let gap = if r.height >= 64 { 4 } else { 2 };
+        let face = R::new(r.x + gap, r.y + gap, r.width - gap * 2, r.height - gap * 2);
         let selected = marked || (current && view.focused);
         let ink = if selected { d.select_ink } else { d.ink };
         let fill = if selected {
@@ -60,14 +62,14 @@ pub(super) fn draw(
                 radius: 3,
             });
         }
-        let caption = face.height.min(21);
-        let art_h = face.height.saturating_sub(caption + 6);
+        let caption = face.height.min(24);
+        let art_h = face.height.saturating_sub(caption + 8);
         if art_h >= 14 {
-            let art_w = (face.width - 10).min((u32::from(art_h) * 12 / 7) as u16);
+            let art_w = (face.width - 8).min((u32::from(art_h) * 12 / 7) as u16);
             let height = (art_w * 7 / 12).max(1);
             let art = R::new(
                 face.x + (face.width - art_w) / 2,
-                face.y + 3 + (art_h - height) / 2,
+                face.y + 4 + (art_h - height) / 2,
                 art_w,
                 height,
             );
@@ -85,13 +87,11 @@ pub(super) fn draw(
                         .paint(&mut c.surface, art, (rows.listing_revision, index), path)
                 });
             if !photo {
-                let x = face.x + (face.width - 16) / 2;
-                let y = face.y + 3 + (art_h - 14) / 2;
-                if row.kind == Kind::Dir {
-                    d.folder(&mut c.surface, x, y);
-                } else {
-                    d.file_icon(&mut c.surface, x, y, &row.name);
-                }
+                d.entry_icon(
+                    &mut c.surface,
+                    R::new(face.x + 4, face.y + 4, face.width - 8, art_h),
+                    (row.kind != Kind::Dir).then_some(row.name.as_str()),
+                );
             }
         }
         if marked && face.width >= 18 && face.height >= 18 {

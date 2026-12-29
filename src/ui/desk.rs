@@ -65,16 +65,9 @@ pub struct Desk {
     pub trough: Rgb,
 }
 
-// Match STAR/WM's secondary accents, including custom workspace colors.
-fn pastel(base: [u8; 3], accent: Rgb) -> Rgb {
-    let tint = |b: u8, a: u8| ((4 * u16::from(b) + u16::from(a)) / 5) as u8;
-    Rgb::new(tint(base[0], accent.r), tint(base[1], accent.g), tint(base[2], accent.b))
-}
+pub mod glyph;
 
 impl Desk {
-    pub fn mint(&self) -> Rgb { pastel([0xa3, 0xeb, 0xcf], self.title) }
-    pub fn lilac(&self) -> Rgb { pastel([0xd0, 0xbc, 0xff], self.title) }
-
     pub fn new(chrome: Chrome, p: &Colors) -> Self {
         let contrast =
             |c: Rgb| c.best_contrast_against(&[starcore::theme::WHITE, starcore::theme::BLACK]);
@@ -381,8 +374,7 @@ impl Desk {
         }
         let line = hex(Rgb::new(0, 0, 0));
         if self.outline() {
-            self.frame(s, R::new(x + 1, y + 4, 14, 10), self.folder, self.folder);
-            s.fill(R::new(x + 1, y + 2, 6, 2), &hex(self.folder), 0);
+            self.entry_icon(s, R::new(x, y, glyph::WIDTH, glyph::HEIGHT), None);
             return;
         }
         let face = hex(self.folder);
@@ -394,50 +386,6 @@ impl Desk {
         s.fill(R::new(x + 1, y + 5, 14, 8), &face, 0);
     }
 
-    /// Outline artwork uses only the cached name, never file contents.
-    pub fn file_icon(&self, s: &mut Surface, x: u16, y: u16, name: &str) -> Rgb {
-        use crate::fold::file_type::{classify, FileType};
-        if x + 16 > s.width || y + 14 > s.height { return self.dim; }
-        let kind = classify(std::path::Path::new(name), &[]);
-        let ink = match kind {
-            FileType::Video => self.lilac(),
-            FileType::Image => self.mint(),
-            FileType::Audio => pastel([255, 169, 210], self.title),
-            FileType::Pdf | FileType::Comic => pastel([255, 148, 129], self.title),
-            FileType::Archive => pastel([247, 212, 114], self.title),
-            FileType::Code => pastel([130, 219, 255], self.title),
-            _ => self.dim,
-        };
-        let ink = self.dim.mix(ink, 0.33);
-        match kind {
-            FileType::Video => {
-                self.frame(s, R::new(x+1, y+1, 14, 12), ink, ink);
-                for dx in [4, 11] {
-                    s.fill(R::new(x+dx, y+2, 1, 10), &hex(ink), 0);
-                }
-                for dy in [4, 7, 10] {
-                    for dx in [2, 12] {
-                        s.fill(R::new(x+dx, y+dy, 2, 1), &hex(ink), 0);
-                    }
-                }
-            }
-            FileType::Image => {
-                self.frame(s, R::new(x+1, y+1, 14, 12), ink, ink);
-                s.fill(R::new(x+4, y+3, 2, 2), &hex(ink), 1);
-                for (i, dy) in [10,9,8,9,10,9,8,7,6,7,8,9].into_iter().enumerate() {
-                    s.fill(R::new(x+2+i as u16, y+dy, 1, 2), &hex(ink), 0);
-                }
-            }
-            _ => self.outline_document(s, x, y, ink),
-        }
-        ink
-    }
-
-    fn outline_document(&self, s: &mut Surface, x: u16, y: u16, ink: Rgb) {
-        self.frame(s, R::new(x + 3, y + 1, 10, 12), ink, ink);
-        s.fill(R::new(x + 5, y + 5, 6, 1), &hex(ink), 0);
-    }
-
     /// The design's document: a white sheet with a turned corner.
     pub fn document(&self, s: &mut Surface, x: u16, y: u16) {
         if x + 16 > s.width || y + 14 > s.height {
@@ -445,7 +393,7 @@ impl Desk {
         }
         let line = hex(Rgb::new(0, 0, 0));
         if self.outline() {
-            self.outline_document(s, x, y, self.dim);
+            self.file_icon(s, x, y, "");
             return;
         }
         let paper = hex(Rgb::new(255, 255, 255));

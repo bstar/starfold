@@ -4,8 +4,9 @@ use super::*;
 
 // One gutter for Places, the parent folder and the file list, independent
 // of the frontend’s logical column width.
-pub(super) const ICON_X: u16 = 16;
-pub(super) const LABEL_X: u16 = ICON_X + 24;
+pub(super) const GAP: u16 = 8;
+pub(super) const ICON_X: u16 = 2 * GAP;
+pub(super) const LABEL_X: u16 = ICON_X + desk::glyph::WIDTH + GAP;
 
 impl App {
     pub(super) fn balance_toolbar(&self, c: &mut Canvas<'_>, d: &Desk, menu: u16, pane: usize) {
@@ -13,7 +14,7 @@ impl App {
         if menu < 26 {
             return;
         }
-        let h = (menu - 12).min(26);
+        let h = (menu - 12).min(28);
         let y = (menu - h) / 2;
         c.surface.fill(
             R::new(0, menu - 1, c.surface.width, 1),
@@ -59,14 +60,7 @@ impl App {
                 };
                 let top = y + (h - 14) / 2;
                 if label == "Places" {
-                    // STAR/WM's FOLD mark, drawn as five small native rectangles.
-                    let ink = rack::hex(d.title);
-                    for (dx, dy, w, height) in [
-                        (0, 0, 6, 2), (0, 2, 16, 2), (0, 6, 2, 6),
-                        (14, 6, 2, 6), (0, 12, 16, 2),
-                    ] {
-                        c.surface.fill(R::new(x + 5 + dx, top + dy, w, height), &ink, 0);
-                    }
+                    d.folder(&mut c.surface, x + 5, top);
                     let a = x + w - 19;
                     for i in 0..4 {
                         for dx in [i, 6 - i] {
@@ -92,17 +86,19 @@ impl App {
                             1,
                         );
                     }
+                } else if label == "Paste" {
+                    let ink = rack::hex(color);
+                    c.surface.nodes.push(Primitive::Border {
+                        rect: R::new(x + 7, top + 1, 12, 13), color: ink.clone(), radius: 2,
+                    });
+                    c.surface.fill(R::new(x + 10, top, 6, 3), &ink, 1);
+                    for dy in [6, 9] {
+                        c.surface.fill(R::new(x + 10, top + dy, 6, 1), &ink, 0);
+                    }
                 } else {
-                    desk::label_centered(
-                        &mut c.surface,
-                        R::new(x, y, 24, h),
-                        "→",
-                        color,
-                        FONT,
-                        true,
-                    );
+                    navigation_arrow(&mut c.surface, R::new(x + 1, y, 24, h), Direction::Right, color);
                 }
-                let label_x = if label == "Places" { x + 29 } else { x + 28 };
+                let label_x = x + 5 + desk::glyph::WIDTH + GAP;
                 desk::label(
                     &mut c.surface,
                     R::new(label_x, y, (x + w).saturating_sub(label_x), h),
@@ -112,7 +108,7 @@ impl App {
                     false,
                 );
                 c.hits.push((c.cells(face, c.rect.y, 2), hit));
-                x += w + 8;
+                x += w + GAP;
             }
         }
         // These commands belong to the active pane, including when the
@@ -129,7 +125,7 @@ impl App {
                 }
                 c.push_button(d, R::new(x, y, w, h), label, RackHit::Action(action),
                     pressed, (c.rect.y, 2));
-                x += w + 8;
+                x += w + GAP;
             }
         }
         if !last {
@@ -186,7 +182,7 @@ impl App {
                 }
                 format!("{}|{after}", &before[start..])
             } else if blank {
-                if self.commander { "Filter active pane".into() } else { "Filter files".into() }
+                filter_hint(self.commander, room).into()
             } else {
                 self.view.filter.clone()
             };
@@ -262,4 +258,54 @@ pub(super) fn summary(c: &mut Canvas<'_>, d: &Desk, view: &panels::stack::View<'
         SMALL,
         false,
     );
+}
+
+pub(super) enum Direction { Left, Up, Right }
+
+/// Draw arrows on the same pixel grid as the file icons, independent of
+/// font fallback. Keep the larger button rectangle for pointer input.
+pub(super) fn navigation_arrow(s: &mut Surface, face: R, dir: Direction, color: starcore::theme::color::Rgb) {
+    if face.width < 14 || face.height < 14 { return; }
+    let x = face.x + (face.width - 14) / 2;
+    let y = face.y + (face.height - 14) / 2;
+    let ink = rack::hex(color);
+    let mut line = |a: u16, b: u16, w: u16, h: u16| {
+        let r = match dir {
+            Direction::Left => R::new(x+a,y+b,w,h),
+            Direction::Right => R::new(x+14-a-w,y+b,w,h),
+            Direction::Up => R::new(x+b,y+a,h,w),
+        };
+        s.fill(r, &ink, 0);
+    };
+    line(1,6,12,2);
+    for i in 0..5 {
+        line(2+i,5-i,2,2);
+        line(2+i,7+i,2,2);
+    }
+}
+
+/// Reserve space for the magnifier and shortcut before choosing a hint.
+fn filter_hint(commander: bool, room: u16) -> &'static str {
+    let preferred = if commander { "Filter active pane" } else { "Filter files" };
+    [preferred, "Filter files", "Filter"]
+        .into_iter()
+        .find(|label| desk::width(label, FONT, false) + GAP <= room)
+        .unwrap_or("")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn filter_hints_fit_between_the_icon_and_shortcut() {
+        for commander in [false, true] {
+            for room in 0..320 {
+                let hint = filter_hint(commander, room);
+                assert!(hint.is_empty() || desk::width(hint, FONT, false) + GAP <= room);
+            }
+        }
+        assert_eq!(filter_hint(true, 200), "Filter active pane");
+        assert_eq!(filter_hint(true, 98), "Filter files");
+    }
 }
