@@ -27,6 +27,11 @@ pub struct Snapshot {
 }
 
 impl Snapshot {
+    pub(super) fn path(&self, index: usize) -> Option<&std::path::Path> {
+        let stamp = self.stamp.as_ref()?;
+        Some(&stamp.listing.entries.get(*stamp.order.get(index)?)?.path)
+    }
+
     pub(super) fn same_listing(&self, listing: Option<&Arc<Listing>>) -> bool {
         self.stamp
             .as_ref()

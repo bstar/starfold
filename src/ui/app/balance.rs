@@ -29,7 +29,7 @@ impl App {
                 x += 40;
             }
         }
-        if pane == 0 && !compact {
+        if pane == 0 || compact {
             let end = if self.commander { end.min(c.surface.width.saturating_sub(26)) } else { end };
             let actions = if self.commander {
                 [
@@ -47,7 +47,7 @@ impl App {
                 .chain(actions)
             {
                 let w = desk::width(label, FONT, false) + if label == "Places" { 60 } else { 42 };
-                if x + w + if last { 182 } else { 0 } > end {
+                if x + w + if last { 82 } else { 0 } > end {
                     break;
                 }
                 let face = R::new(x, y, w, h);
@@ -65,7 +65,7 @@ impl App {
                         (0, 0, 6, 2), (0, 2, 16, 2), (0, 6, 2, 6),
                         (14, 6, 2, 6), (0, 12, 16, 2),
                     ] {
-                        c.surface.fill(R::new(ICON_X + dx, top + dy, w, height), &ink, 0);
+                        c.surface.fill(R::new(x + 5 + dx, top + dy, w, height), &ink, 0);
                     }
                     let a = x + w - 19;
                     for i in 0..4 {
@@ -102,7 +102,7 @@ impl App {
                         true,
                     );
                 }
-                let label_x = if label == "Places" { LABEL_X } else { x + 28 };
+                let label_x = if label == "Places" { x + 29 } else { x + 28 };
                 desk::label(
                     &mut c.surface,
                     R::new(label_x, y, (x + w).saturating_sub(label_x), h),
@@ -118,7 +118,7 @@ impl App {
         // These commands belong to the active pane, including when the
         // toolbar itself is drawn across both halves of a split window.
         if pane == 0 && !compact {
-            let reserve = if last { 320 } else { 32 };
+            let reserve = if last { 184 } else { 32 };
             for (label, action, pressed) in [
                 ("New folder", Action::NewFolder, false),
                 ("Preview", Action::TogglePreview, self.layout.preview_open),
@@ -186,7 +186,7 @@ impl App {
                 }
                 format!("{}|{after}", &before[start..])
             } else if blank {
-                "Filter files".into()
+                if self.commander { "Filter active pane".into() } else { "Filter files".into() }
             } else {
                 self.view.filter.clone()
             };
@@ -222,19 +222,12 @@ pub(super) fn summary(c: &mut Canvas<'_>, d: &Desk, view: &panels::stack::View<'
     }
     let (left, right) = c.sides();
     let marked = view.rows.marked;
-    let text = if marked > 0 {
-        format!("{marked} marked")
-    } else if !view.focused {
-        "No selection".into()
-    } else if let Some(row) = view.rows.get(view.cursor) {
-        if row.size.trim().is_empty() {
-            "1 selected".into()
-        } else {
-            format!("1 selected   ·   {}", row.size)
-        }
-    } else {
-        "0 selected".into()
-    };
+    let count = view.rows.len();
+    let mut text = format!("{count} {}", if count == 1 { "item" } else { "items" });
+    let selected = marked.max(usize::from(view.focused && view.rows.get(view.cursor).is_some()));
+    if selected > 0 {
+        text = format!("{selected} selected     {text}");
+    }
     c.surface
         .fill(R::new(left, y, right - left, 1), &rack::hex(d.shadow), 0);
     let mut end = right - PAD;
@@ -258,7 +251,7 @@ pub(super) fn summary(c: &mut Canvas<'_>, d: &Desk, view: &panels::stack::View<'
             .fill(R::new(end, y + h / 2 - 2, 72, 4), &rack::hex(d.shadow), 2);
         if used > 0 {
             c.surface
-                .fill(R::new(end, y + h / 2 - 2, used, 4), &rack::hex(d.mint()), 2);
+                .fill(R::new(end, y + h / 2 - 2, used, 4), &rack::hex(d.title), 2);
         }
     }
     desk::label(

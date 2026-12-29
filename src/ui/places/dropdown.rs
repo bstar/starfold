@@ -14,6 +14,7 @@ use starcore::terminal_graphics::{
 #[derive(Debug, Clone, Hash)]
 enum Hit {
     Tab(Tab),
+    Quick(PlaceGroup, PathBuf),
     Item {
         group: PlaceGroup,
         path: PathBuf,
@@ -171,6 +172,17 @@ impl Places {
             .map(|(_, hit)| hit.clone());
         let press = action == "down";
         let result = match item {
+            Some(Hit::Quick(group, path)) if press && button == 0 => {
+                if self
+                    .items
+                    .iter()
+                    .any(|i| i.group == group && i.path == path)
+                {
+                    PlaceAction::Open(path)
+                } else {
+                    PlaceAction::Consumed
+                }
+            }
             Some(Hit::Tab(tab)) if press && button == 0 => {
                 self.switch_tab(tab);
                 PlaceAction::Consumed
@@ -230,7 +242,8 @@ impl Places {
             ..
         } = scene.viewport;
         let (x, y) = anchor;
-        let w = (width as u16).saturating_sub(x + 8).min(376);
+        let available = (width as u16).saturating_sub(x + 8);
+        let w = available.min(376);
         let room = (height as u16).saturating_sub(y + 8);
         if w < 156 || room < 120 {
             return;
@@ -279,6 +292,17 @@ impl Places {
             Mode::Details => (details.as_ref().unwrap().len() as u16 * 24 + 2 * step).min(room),
             _ => 4 * step,
         };
+        let quick = available >= 440
+            && !more
+            && matches!(self.mode, Mode::Browse)
+            && self.dropdown.tab == Some(Tab::Folders)
+            && self.search.text().is_empty();
+        let w = if quick { 440 } else { w };
+        let h = if quick {
+            h.max((step * 10).min(room))
+        } else {
+            h
+        };
         let target = R::new(x, y, w, h);
         let mut surface = Surface::new(w, h, hex(d.shadow)).with_bundled_ui_text();
         let s = &mut surface;
@@ -319,7 +343,7 @@ impl Places {
                 );
             }
             let open = R::new(0, h - step, w, step);
-            desk::label_centered(s, open, "Open location", d.mint(), FONT, true);
+            desk::label_centered(s, open, "Open location", d.title, FONT, true);
             hits.push((open, Hit::Key(KeyCode::Enter)));
         } else if !matches!(self.mode, Mode::Browse) {
             self.draw_form(s, d, step, &mut hits);
@@ -463,7 +487,89 @@ impl Places {
         visible: usize,
         hits: &mut Vec<(R, Hit)>,
     ) {
-        let (w, h) = (s.width, s.height);
+        let (mut w, h) = (s.width, s.height);
+        if w == 440 {
+            w = 220;
+            s.fill(R::new(w, 8, 1, h - 16), &hex(d.shadow), 0);
+            let mut y = 0;
+            for (title, tab) in [("Pinned", Tab::Bookmarks), ("Devices", Tab::Other)] {
+                if y + step > h {
+                    break;
+                }
+                desk::label(s, R::new(w + 14, y, 188, step), title, d.dim, 11, true);
+                hits.push((R::new(w + 1, y, w - 2, step), Hit::Tab(tab)));
+                y += step;
+                let mut count = 0;
+                for item in self
+                    .items
+                    .iter()
+                    .filter(|i| {
+                        if tab == Tab::Bookmarks {
+                            i.group == PlaceGroup::Bookmarks
+                        } else {
+                            matches!(
+                                i.group,
+                                PlaceGroup::Devices | PlaceGroup::Volumes | PlaceGroup::Network
+                            )
+                        }
+                    })
+                    .take(4)
+                {
+                    if y + step > h {
+                        break;
+                    }
+                    count += 1;
+                    let mid = y + step / 2;
+                    if tab == Tab::Bookmarks {
+                        d.folder(s, w + 14, mid - 7);
+                    } else {
+                        s.fill(R::new(w + 14, mid - 5, 15, 10), &hex(d.dim), 2);
+                        s.fill(R::new(w + 15, mid - 4, 13, 8), &hex(d.face), 1);
+                        s.fill(R::new(w + 17, mid, 3, 2), &hex(d.title), 1);
+                    }
+                    let free = item.info.as_ref().and_then(|info| info.available);
+                    let reserve = if free.is_some() { 76 } else { 0 };
+                    desk::label(
+                        s,
+                        R::new(w + 38, y, w - 50 - reserve, step),
+                        &item.name,
+                        d.ink,
+                        SMALL,
+                        false,
+                    );
+                    if let Some(bytes) = free {
+                        desk::label_right(
+                            s,
+                            R::new(2 * w - 88, y, 76, step),
+                            crate::fold::format::size(bytes),
+                            d.dim,
+                            10,
+                            false,
+                        );
+                    }
+                    hits.push((
+                        R::new(w + 1, y, w - 2, step),
+                        Hit::Quick(item.group, item.path.clone()),
+                    ));
+                    y += step;
+                }
+                if count == 0 && y + step <= h {
+                    desk::label(
+                        s,
+                        R::new(w + 14, y, w - 24, step),
+                        if tab == Tab::Bookmarks {
+                            "No bookmarks yet"
+                        } else {
+                            "No devices"
+                        },
+                        d.dim,
+                        11,
+                        false,
+                    );
+                    y += step;
+                }
+            }
+        }
         self.keep_selected_visible(rows, visible);
         let selected = self.filtered_items().get(self.selected).copied();
         let mut search = self.search.text().to_owned();
@@ -474,6 +580,7 @@ impl Places {
         let count = self.items.iter().filter(|i| Tab::of(i) == Tab::Usb).count();
         for (i, tab) in Tab::ALL.into_iter().enumerate() {
             let label = match tab {
+                Tab::Folders if w < 230 => "Local".to_owned(),
                 Tab::Folders => "Folders".to_owned(),
                 Tab::Usb if w >= 300 => format!("USB  {count}"),
                 Tab::Usb => "USB".into(),
@@ -503,9 +610,10 @@ impl Places {
             hits.push((r, Hit::Tab(tab)));
         }
         s.fill(R::new(1, 2 * step - 1, w - 2, 1), &hex(d.shadow), 0);
+        s.fill(R::new(7, step + 4, w - 86, step - 8), &hex(d.field), 4);
         let cy = step + step / 2;
         s.fill(R::new(15, cy - 6, 10, 10), &hex(d.dim), 5);
-        s.fill(R::new(16, cy - 5, 8, 8), &hex(d.face), 4);
+        s.fill(R::new(16, cy - 5, 8, 8), &hex(d.field), 4);
         for j in 0..4 {
             s.fill(R::new(23 + j, cy + 2 + j, 2, 2), &hex(d.dim), 1);
         }
@@ -529,7 +637,7 @@ impl Places {
             } else {
                 "Refresh"
             },
-            d.mint(),
+            d.title,
             SMALL,
             false,
         );
@@ -580,9 +688,9 @@ impl Places {
                         d.folder(s, 15, mid - 7);
                     } else {
                         let color = if item.group == PlaceGroup::Network {
-                            d.lilac()
+                            d.dim
                         } else {
-                            d.mint()
+                            d.title
                         };
                         s.fill(R::new(16, mid - 5, 15, 11), &hex(color), 2);
                         s.fill(R::new(17, mid - 4, 13, 9), &hex(face), 1);
@@ -665,7 +773,7 @@ impl Places {
             s,
             R::new(15, h - step, w - 30, step),
             "+   Bookmark current folder",
-            d.mint(),
+            d.title,
             FONT,
             false,
         );

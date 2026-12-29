@@ -13,6 +13,7 @@ pub(super) enum RackHit {
     View(bool),
     FocusTrack(usize),
     SwapPanes,
+    Grid(usize, bool),
     Transfer(OpKind),
     Word(panels::Word),
     Pane(usize, Action),
@@ -479,6 +480,9 @@ impl App {
         let Some((row, label)) = self.drop_target_row(regions) else {
             return;
         };
+        let row = self.graphical.as_ref().and_then(|g| g.tiles.iter()
+            .find(|(tile, logical)| *logical == row.y && row.contains((tile.x + tile.width / 2, row.y).into())))
+            .map_or(row, |(tile, _)| *tile);
         let target = pixel_bounds(row, cell, &scene.placements);
         if target.width == 0 || target.height == 0 {
             return;
@@ -489,6 +493,12 @@ impl App {
             rack::hex(self.theme.row_cursor_bg),
         )
         .with_physical_text();
+        if let Some(d) = self.theme.rack.desk().filter(|d| d.outline()) {
+            let rect = R::new(0,0,target.width,target.height);
+            let ink = if self.dnd.hover_allowed != 0 { d.title } else { d.dim };
+            surface.fill(rect, &rack::hex(d.list.mix(ink,0.12)), 0);
+            surface.nodes.push(Primitive::Border{rect,color:rack::hex(ink),radius:3});
+        }
         starcore::native_surface::classic::label(
             &mut surface,
             R::new(8, 0, target.width.saturating_sub(16), target.height),
@@ -600,6 +610,10 @@ impl App {
                 });
                 self.repaint = true;
             }
+            RackHit::Grid(slot, grid) => {
+                self.graphical.as_mut().unwrap().grid[slot] = grid;
+                self.repaint = true;
+            }
             RackHit::SwapPanes => {
                 if !self.commander {
                     return;
@@ -610,6 +624,7 @@ impl App {
                     ((stack, frame), offset)
                 }).collect();
                 self.panes.swap(0, 1);
+                self.graphical.as_mut().unwrap().grid.swap(1, 2);
                 if let Some((_, pane, true)) = &mut self.audio_focus_origin {
                     *pane = 1 - *pane;
                 }
@@ -694,19 +709,34 @@ impl App {
                         continue;
                     };
                     let selected = *id == active;
-                    if self.layout.outline && r.width >= 54 && r.height >= 24 {
+                    if self.layout.outline && !sidebar && items.len() == 1 && r.width >= 108 && r.height >= 20 {
                         use crate::ui::desk;
-                        let h = r.height.min(32);
+                        let top = r.y + (r.height-14)/2;
+                        for (dx,dy,w,h) in [(0,0,6,2),(0,2,16,2),(0,6,2,6),(14,6,2,6),(0,12,16,2)] {
+                            c.surface.fill(R::new(r.x+14+dx,top+dy,w,h), &rack::hex(p.accent),0);
+                        }
+                        desk::label(&mut c.surface,R::new(r.x+38,r.y,r.width-40,r.height),"STAR/Fold",p.foreground,12,true);
+                        let width = c.surface.width;
+                        if width >= 540 {
+                            let name = |path: &Path| path.file_name().unwrap_or(path.as_os_str()).to_string_lossy().into_owned();
+                            let title = if self.commander {
+                                format!("{}    /    {}",name(&self.panes[0].dir),name(&self.panes[1].dir))
+                            } else {item.label.clone()};
+                            desk::label_centered(&mut c.surface,R::new(150,r.y,width-300,r.height),title,p.muted,11,false);
+                        }
+                    } else if self.layout.outline && r.width >= 54 && r.height >= 24 {
+                        use crate::ui::desk;
+                        let h = r.height.min(26);
                         if selected {
                             c.surface.fill(R::new(r.x+6, r.y+(r.height-h)/2, r.width-10, h),
                                 &rack::hex(p.frame.mix(p.foreground, 0.08)), 6);
                         }
                         let number = R::new(r.x+15, r.y+(r.height-20)/2, 24, 20);
-                        if selected { c.surface.fill(number, &rack::hex(p.accent), 4); }
+                        if selected { c.surface.fill(number, &rack::hex(p.inset), 3); }
                         desk::label_centered(&mut c.surface, number, format!("{:02}", index+1),
-                            if selected { p.inset } else { p.accent }, 11, false);
+                            if selected { p.accent } else { p.muted }, 11, false);
                         desk::label(&mut c.surface, R::new(r.x+46,r.y,r.width-54,r.height),
-                            &item.label, if selected { p.foreground } else { p.muted }, 14, false);
+                            &item.label, if selected { p.foreground } else { p.muted }, 12, false);
                     } else if sidebar {
                         if selected {
                             // A quiet inset highlight leaves the sidebar on

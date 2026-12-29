@@ -8,6 +8,8 @@
 use super::*;
 #[path = "balance.rs"]
 mod balance;
+#[path = "tiles.rs"]
+mod tiles;
 use crate::ui::desk::{self, Desk, FONT, MENU, SMALL};
 use crate::fold::sort::SortKey;
 
@@ -175,9 +177,9 @@ fn swap_control(c: &mut Canvas<'_>, d: &Desk, menu: u16, center: i32, hovered: b
 /// The two segments share a single track. Snap their common edge to one
 /// controller column so the selected segment never steals its neighbor's hit.
 fn view_switch(c: &mut Canvas<'_>, d: &Desk, menu: u16, commander: bool, start: u16, end: u16, cue: Option<Instant>) {
-    let h = menu.saturating_sub(12).min(34);
+    let h = menu.saturating_sub(12).min(28);
     let labels = ["Single", "Commander"];
-    let widths = labels.map(|label| desk::width(label, FONT, false) + 50);
+    let widths = labels.map(|label| desk::width(label, SMALL, false) + 44);
     let compact = end.saturating_sub(start) < widths.iter().sum();
     let widths = if compact { [36, 36] } else { widths };
     let total = widths[0] + widths[1];
@@ -193,26 +195,27 @@ fn view_switch(c: &mut Canvas<'_>, d: &Desk, menu: u16, commander: bool, start: 
         let left = if i == 0 { x } else { x + widths[0] };
         let r = R::new(left + 2, y + 2, widths[i] - 4, h - 4);
         if active {
-            c.surface.fill(r, &rack::hex(d.select), 4);
+            c.surface.fill(r, &rack::hex(d.face.mix(d.title,0.10)), 3);
+            c.surface.nodes.push(Primitive::Border{rect:r,color:rack::hex(d.title),radius:3});
             if let Some(start) = cue {
                 let remaining = 128 - start.elapsed().as_millis().min(128) as u32;
                 let width = (u32::from(r.width) * remaining / 128) as u16;
                 if width > 0 {
                     c.surface.fill(R::new(r.x + (r.width - width) / 2, y + h - 2, width, 2),
-                        &rack::hex(d.lilac()), 0);
+                        &rack::hex(d.title), 0);
                 }
             }
         }
-        let color = if active { d.lilac() } else { d.dim };
+        let color = if active { d.title } else { d.dim };
         let icon = if compact { left + (widths[i] - 14) / 2 } else { left + 15 };
         let top = y + (h - 10) / 2;
         c.surface.fill(R::new(icon, top, 14, 10), &rack::hex(color), 2);
-        c.surface.fill(R::new(icon + 1, top + 1, 12, 8), &rack::hex(if active { d.select } else { d.field }), 1);
+        c.surface.fill(R::new(icon + 1, top + 1, 12, 8), &rack::hex(if active { d.face.mix(d.title,0.10) } else { d.field }), 1);
         if i == 1 {
             c.surface.fill(R::new(icon + 6, top, 2, 10), &rack::hex(color), 0);
         }
         if !compact {
-            desk::label(&mut c.surface, R::new(icon + 21, y, widths[i] - 37, h), label, color, FONT, false);
+            desk::label(&mut c.surface, R::new(icon + 21, y, widths[i] - 37, h), label, color, SMALL, false);
         }
         let (a, b) = if i == 0 { (cells.x, split) } else { (split, cells.right()) };
         c.hits.push((Rect::new(a, cells.y, b - a, cells.height), RackHit::View(i == 1)));
@@ -745,6 +748,7 @@ impl App {
         let hotkeys = self.native_header_hotkeys(ModuleId::Stack);
         let panes = if self.commander { 2 } else { 1 };
         let mut tracks = Vec::new();
+        let mut tile_hits = Vec::new();
         for pane in 0..panes {
             let rect = if self.commander {
                 regions.pane(pane)
@@ -922,55 +926,72 @@ impl App {
                 tools.pop();
             }
             let mut x = left;
+            let slot = if self.commander { pane + 1 } else { 0 };
+            let grid = balance && available >= 220 && self.graphical.as_ref().unwrap().grid[slot];
             let field = if balance {
-                let count = match view.rows.len() {
-                    1 => "1 item".to_string(),
-                    n => format!("{n} items"),
-                };
+                let right = if available >= 220 {right-62} else {right};
                 let per_pane_filter = self.commander && available >= 360;
-                let count = if per_pane_filter {
-                    let query = &self.panes[pane].filter;
-                    if query.is_empty() { "Filter   /".to_owned() }
-                    else { format!("{} matches", view.rows.len()) }
-                } else { count };
-                let w = if available > 280 { desk::width(&count, SMALL, false) + 12 } else { 0 };
+                let w = if per_pane_filter {
+                    (available / 4).clamp(96, 174)
+                } else { 0 };
                 let head_y = c.band(list.y - 1).0;
                 if head_y > menu {
                     c.surface.fill(R::new(0, menu, c.surface.width, head_y-menu),
                         &rack::hex(d.list.mix(d.face, 0.6)), 0);
                 }
+                if available >= 220 {
+                    for (i, tiles) in [true, false].into_iter().enumerate() {
+                        let x = right + i as u16 * 30;
+                        let face = R::new(x, tool_y, 28, tall);
+                        let active = grid == tiles;
+                        if active {
+                            c.surface.fill(face, &rack::hex(d.face.mix(d.title,0.12)), 4);
+                        }
+                        let ink = rack::hex(if active {d.title} else {d.dim});
+                        let y = tool_y + tall.saturating_sub(12)/2;
+                        if tiles {
+                            for n in 0..4 {
+                                c.surface.nodes.push(Primitive::Border {
+                                    rect:R::new(x+8+n%2*7,y+n/2*7,5,5),color:ink.clone(),radius:1,
+                                });
+                            }
+                        } else {
+                            for n in 0..3 {
+                                c.surface.fill(R::new(x+7,y+1+n*4,2,2),&ink,0);
+                                c.surface.fill(R::new(x+11,y+1+n*4,10,1),&ink,0);
+                            }
+                        }
+                        c.hits.push((c.cells(face, tool_rows.0, tool_rows.1), RackHit::Grid(slot,tiles)));
+                    }
+                }
                 if view.focused {
+                    c.surface.fill(R::new(0,menu,c.surface.width,2),&rack::hex(d.title),0);
                     let h = tall.min(17);
                     c.surface.fill(R::new(5, tool_y+(tall-h)/2, 3, h), &rack::hex(d.title), 2);
                 }
-                let up = R::new(4, tool_y, balance::LABEL_X - 8, tall);
-                if tall >= 14 {
-                    let x = balance::ICON_X;
-                    let y = tool_y + (tall - 14) / 2;
-                    d.folder(&mut c.surface, x, y);
-                    // Draw the parent arrow inside the folder's 12×8 opening.
-                    let ink = rack::hex(d.folder);
-                    c.surface.fill(R::new(x + 8, y + 6, 1, 6), &ink, 0);
-                    for i in 1..=2 {
-                        for dx in [8 - i, 8 + i] {
-                            c.surface.fill(R::new(x + dx, y + 6 + i, 1, 1), &ink, 0);
-                        }
-                    }
-                } else {
-                    desk::label_centered(&mut c.surface, up, "↑", d.ink, FONT, true);
+                let back = if available >= 360 { 28 } else { 0 };
+                if back != 0 {
+                    let face = R::new(6,tool_y,back,tall);
+                    desk::label_centered(&mut c.surface,face,"←",d.ink,FONT,false);
+                    c.hits.push((c.cells(face,tool_rows.0,tool_rows.1),RackHit::Pane(pane,Action::Back)));
                 }
+                let up = R::new(4 + back, tool_y, balance::LABEL_X - 8, tall);
+                desk::label_centered(&mut c.surface, up, "↑", d.ink, FONT, false);
                 c.hits.push((c.cells(up, tool_rows.0, tool_rows.1), RackHit::Pane(pane, Action::Pop)));
                 if per_pane_filter {
-                    let face = R::new(right - w - PAD, tool_y, w, tall);
+                    let h = tall.min(26);
+                    let face = R::new(right - w - PAD, tool_y+(tall-h)/2, w, h);
                     c.surface.fill(face, &rack::hex(d.field), 4);
                     let ink = if self.panes[pane].filter.is_empty() { d.dim } else { d.title };
-                    desk::label_centered(&mut c.surface, face, count, ink, 11, false);
+                    c.surface.nodes.push(Primitive::Border{rect:face,color:rack::hex(d.shadow),radius:4});
+                    let query = &self.panes[pane].filter;
+                    desk::label(&mut c.surface, R::new(face.x+8,face.y,w-16,h),
+                        if query.is_empty() {"Filter files"} else {query.as_str()}, ink, 11, false);
                     c.hits.push((c.cells(face, tool_rows.0, tool_rows.1),
                         RackHit::Pane(pane, Action::Filter)));
-                } else if w > 0 {
-                    desk::label_right(&mut c.surface, R::new(right-w-PAD, tool_y, w, tall), count, d.dim, SMALL, false);
+
                 }
-                let start = balance::LABEL_X - (PAD - 2);
+                let start = balance::LABEL_X + back - (PAD - 2);
                 R::new(start, tool_y, right.saturating_sub(start + w + PAD), tall)
             } else if d.outline() {
                 let nav: Vec<_> = nav.into_iter().map(|(name, action)| {
@@ -1055,7 +1076,8 @@ impl App {
                 let mut x = inner.x;
                 for (index, (_, label, target)) in crumbs.iter().enumerate() {
                     let current = target == path;
-                    let w = desk::width(label, FONT, current) + 2;
+                    let size = if balance { SMALL } else { FONT };
+                    let w = desk::width(label, size, current) + 2;
                     if x + w > end {
                         break;
                     }
@@ -1064,7 +1086,7 @@ impl App {
                         R::new(x, inner.y, w, inner.height),
                         label.as_str(),
                         if current && balance { d.title } else if current { d.ink } else { d.dim },
-                        FONT,
+                        size,
                         current,
                     );
                     let cells = c.cells(
@@ -1253,8 +1275,8 @@ impl App {
                     surface
                         .fill(R::new(x0, y, available, h), &rack::hex(d.select), 0);
                     if balance {
-                        surface.fill(R::new(0, y, available, h), &rack::hex(d.list.mix(d.title, 0.12)), 0);
-                        surface.fill(R::new(0, y, 3, h), &rack::hex(d.title), 0);
+                        surface.fill(R::new(0, y, available, h), &rack::hex(d.list.mix(d.title, 0.10)), 0);
+                        surface.nodes.push(Primitive::Border {rect:R::new(0,y,available,h),color:rack::hex(d.title),radius:2});
                     } else {
                         d.focus(surface, R::new(x0, y, available, h));
                     }
@@ -1272,6 +1294,9 @@ impl App {
                     }
                     (d.ink, d.dim)
                 };
+                if balance && !selected && h > 2 {
+                    surface.fill(R::new(x0,y+h-1,available,1),&rack::hex(d.list.mix(d.shadow,0.35)),0);
+                }
                 if d.outline() && marked && h >= 6 {
                     surface.fill(R::new(x0 + 4, y + (h - 5) / 2, 5, 5), &rack::hex(d.title), 1);
                 }
@@ -1328,15 +1353,19 @@ impl App {
                     );
                 }
             };
-            for (index, row) in view.rows.visible(view.scroll, list.height) {
-                let (y, h) = c.band(list.y + (index - view.scroll) as u16);
-                draw_row(&mut c.surface, row, y, h, view.focused && index == view.cursor,
-                    !view.focused && index == view.cursor);
+            if grid {
+                tiles::draw(self, pane, &mut c, &d, &view, list, available, &mut tile_hits);
+            } else {
+                for (index, row) in view.rows.visible(view.scroll, list.height) {
+                    let (y, h) = c.band(list.y + (index - view.scroll) as u16);
+                    draw_row(&mut c.surface, row, y, h, view.focused && index == view.cursor,
+                        !view.focused && index == view.cursor);
+                }
             }
 
             // Only expose the focused directory, with the same typography,
             // icons and mark styling as the controller's normal composition.
-            if balance && view.focused && self.layout.focus() == ModuleId::Stack
+            if !grid && balance && view.focused && self.layout.focus() == ModuleId::Stack
                 && self.graphical.as_ref().is_some_and(|g| g.list_pages)
                 && !self.view.search_active && !view.loading && view.error.is_none()
                 && !self.dnd.drag_active && self.places.is_none() && self.editor.is_none()
@@ -1399,6 +1428,7 @@ impl App {
             }
             c.finish(scene, hits);
         }
+        self.graphical.as_mut().unwrap().tiles = tile_hits;
         for (bar, track, total, above, visible) in tracks {
             self.bars.record_viewport(bar, track, total, above, visible);
         }
@@ -1569,7 +1599,7 @@ impl App {
         let offset = if balance && area.height == 4 && height >= 48 {
             let h = 39.min(height - 12);
             for i in 0..3 {
-                c.surface.fill(R::new(17, h/2-4+i*4, 14-i*3, 1), &rack::hex(d.mint()), 0);
+                c.surface.fill(R::new(17, h/2-4+i*4, 14-i*3, 1), &rack::hex(d.title), 0);
             }
             desk::label(&mut c.surface, R::new(43, 0, 95, h), "Operations", d.ink, FONT, true);
             desk::label(&mut c.surface, R::new(140, 0, width.saturating_sub(144), h), "Queue empty", d.dim, FONT, false);
@@ -1643,7 +1673,7 @@ impl App {
         let mode_width = desk::width("RIGHT", FONT, true) + PAD * 2;
         let mut x = PAD;
         if balance {
-            c.surface.fill(R::new(x, y + tall / 2 - 3, 6, 6), &rack::hex(d.mint()), 3);
+            c.surface.fill(R::new(x, y + tall / 2 - 3, 6, 6), &rack::hex(d.title), 3);
             x += 6;
         }
         field(&mut c, x, mode_width, mode, if d.outline() { d.title } else { d.ink }, true, None);
@@ -1736,7 +1766,7 @@ impl App {
         x += message_width + 3;
         for (text, hit) in tail {
             let w = wide(&text);
-            let ink = if d.outline() && hit.is_some() { d.mint() } else { d.ink };
+            let ink = if d.outline() && hit.is_some() { d.title } else { d.ink };
             field(&mut c, x, w, &text, ink, false, hit);
             x += w + 3;
         }

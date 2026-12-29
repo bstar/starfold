@@ -6,6 +6,8 @@ use starcore::terminal_graphics::{
 };
 #[path = "rack_scene.rs"]
 mod rack_scene;
+#[path = "gallery.rs"]
+mod gallery;
 #[path = "rail.rs"]
 mod rail;
 use rack_scene::RackHit;
@@ -13,6 +15,9 @@ use rack_scene::RackHit;
 #[derive(Default)]
 pub(super) struct State {
     rail: rail::Rail,
+    grid: [bool; 3],
+    tiles: Vec<(Rect, u16)>,
+    gallery: std::cell::RefCell<Option<gallery::Gallery>>,
     /// How long a disposable session may run with no window before it ends,
     /// and since when it has had none. Only unnamed launches are disposable:
     /// no other window can attach to them, so once theirs is gone for longer
@@ -1678,6 +1683,7 @@ impl App {
         let state = self.graphical.as_mut().unwrap();
         state.placements.clear();
         state.rack_hits.clear();
+        state.tiles.clear();
         state.breadcrumb_hits.clear();
         state.resize_handle = None;
         state.viewport = Some(viewport);
@@ -2410,6 +2416,7 @@ impl App {
             match hit {
                 RackHit::Action(action) => action.hash(&mut targets),
                 RackHit::Transfer(kind) => std::mem::discriminant(kind).hash(&mut targets),
+                RackHit::Grid(slot, grid) => (slot, grid).hash(&mut targets),
                 RackHit::SwapPanes => {}
                 RackHit::View(commander) => commander.hash(&mut targets),
                 RackHit::Word(word) => std::mem::discriminant(word).hash(&mut targets),
@@ -2417,6 +2424,9 @@ impl App {
                 RackHit::FocusTrack(index) | RackHit::Operation(index) => index.hash(&mut targets),
                 RackHit::StopActive(id) => id.hash(&mut targets),
             }
+        }
+        for (rect, row) in &self.graphical.as_ref().unwrap().tiles {
+            (rect.x, rect.y, rect.width, rect.height, row).hash(&mut targets);
         }
         for (rect, pane, path) in &self.graphical.as_ref().unwrap().breadcrumb_hits {
             (rect.x, rect.y, rect.width, rect.height, pane, path).hash(&mut targets);
@@ -3049,6 +3059,9 @@ impl Controller for App {
         App::tick(self);
         self.tick_video();
         let state = self.graphical.as_mut().unwrap();
+        if state.gallery.get_mut().as_mut().is_some_and(gallery::Gallery::poll) {
+            self.repaint = true;
+        }
         if let Some(start) = state.mode_start {
             self.repaint = true;
             if start.elapsed() >= Duration::from_millis(128) {
@@ -3387,6 +3400,12 @@ impl Controller for App {
                             }
                             if action == "down" {
                                 self.graphical.as_mut().unwrap().pointer_capture = Some(p);
+                            }
+                            if !captured && !self.overlays.is_open() && self.tab_picker.is_none() {
+                                let tiles = &self.graphical.as_ref().unwrap().tiles;
+                                if let Some((_, row)) = tiles.iter().find(|(area, _)| area.contains((sx, sy).into())) {
+                                    sy = *row;
+                                }
                             }
                             self.graphical_pointer(&action, button, sx, sy, modifiers);
                         }
@@ -7488,6 +7507,47 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn workbench_tiles_project_to_the_correct_row_and_follow_pane_swaps() {
+        let mut cfg = Config::default();
+        cfg.ui.theme = "playtronics".into();
+        let (core, fake) = crate::ui::fake::handle(cfg.core());
+        let mut app = App::new(core, cfg, fake.home().join("config.toml"), None, Graphics::disabled());
+        app.enable_graphical();
+        app.graphical.as_mut().unwrap().pixel_layout = true;
+        app.graphical.as_mut().unwrap().skin_mode = true;
+        app.core.send(Command::RestoreCommander {
+            dirs: [fake.fixture.path("projects/starwire"), fake.home().to_path_buf()],
+            active: 0,
+            enabled: true,
+        });
+        fake.pump();
+        app.tick();
+        let viewport = Viewport { columns: 160, rows: 60, width: 1600, height: 1200, generation: 1 };
+        Controller::scene(&mut app, viewport);
+        app.rack_click(RackHit::Grid(1, true));
+        let scene = Controller::scene(&mut app, viewport);
+        for component in &scene.components {
+            if let Component::Surface { surface, .. } = component {
+                surface.validate().unwrap();
+            }
+        }
+        let g = app.graphical.as_ref().unwrap();
+        assert_eq!(g.grid, [false, true, false]);
+        let (tile, _) = g.tiles[1];
+        let (x, y) = physical_cell(&app, tile.x + tile.width / 2, tile.y + tile.height / 2);
+        for action in ["down", "up"] {
+            Controller::input(&mut app, Input::Pointer {
+                pixel: None, action: action.into(), button: 0, x, y, modifiers: 0,
+            });
+        }
+        fake.pump();
+        app.tick();
+        assert_eq!(app.panes[0].cursor, 1);
+        app.rack_click(RackHit::SwapPanes);
+        assert_eq!(app.graphical.as_ref().unwrap().grid, [false, false, true]);
     }
 
     #[test]
