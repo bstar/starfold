@@ -745,6 +745,52 @@ mod tests {
         assert!(handle.drain().any(|event| matches!(event, Event::Note(_))));
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn first_home_listing_does_not_wait_for_places() {
+        use std::os::unix::fs::OpenOptionsExt;
+
+        let fixture = crate::fold::testing::Fixture::tree();
+        let home = fixture.home().to_path_buf();
+        let fifo = fixture.path("bookmarks.toml");
+        assert!(std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .unwrap()
+            .success());
+        let handle = Handle::spawn(
+            FoldConfig::default(),
+            fixture.path("projects"),
+            home.clone(),
+            false,
+        );
+        handle.send(Command::LoadPlaces(fifo.clone()));
+        // Wait for the reader, then hold EOF until Home is populated.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let writer = loop {
+            match std::fs::OpenOptions::new()
+                .write(true)
+                .custom_flags(libc::O_NONBLOCK)
+                .open(&fifo)
+            {
+                Ok(writer) => break writer,
+                Err(e) if e.raw_os_error() == Some(libc::ENXIO) && Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                Err(e) => panic!("waiting for Places to read bookmarks: {e}"),
+            }
+        };
+        assert!(handle.state().listing_of(&home).is_none());
+        handle.send(Command::Push(home.clone()));
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while handle.state().listing_of(&home).is_none() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(handle.state().listing_of(&home).is_some());
+        assert!(handle.state().places.loading);
+        drop(writer);
+    }
+
     #[test]
     fn late_startup_listing_does_not_replace_user_navigation() {
         let fixture = crate::fold::testing::Fixture::tree();

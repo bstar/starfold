@@ -864,31 +864,48 @@ pub fn spawn_io(
                 stop.clone(),
             );
 
-            // Searches retain their owning tab, but do not hold up directory
-            // reads or operation requests when the user switches workspaces.
-            let (search_tx, search_rx) = crossbeam_channel::bounded::<Job>(256);
-            let search_state = state.clone();
-            let search_events = events.clone();
-            let search_senders = senders.clone();
-            let search_cfg = cfg.clone();
-            let search_stop = stop.clone();
-            let search_thread = std::thread::Builder::new()
-                .name("starfold-search".into())
-                .spawn(move || {
-                    while let Ok(job) = search_rx.recv() {
-                        if search_stop.load(std::sync::atomic::Ordering::Relaxed) {
-                            break;
-                        }
-                        match perform_io(job, &search_cfg, &search_state, &search_stop) {
-                            IoOutcome::Done(done) => {
-                                finish(done, &search_state, &search_events, &search_senders)
+            // Mount probes and bookmark reads can stall independently of searches.
+            // Neither should block a first visit to an uncached directory.
+            let spawn_background =
+                |name: &'static str, receiver: crossbeam_channel::Receiver<Job>| {
+                    let background_state = state.clone();
+                    let background_events = events.clone();
+                    let background_senders = senders.clone();
+                    let background_cfg = cfg.clone();
+                    let background_stop = stop.clone();
+                    std::thread::Builder::new()
+                        .name(name.into())
+                        .spawn(move || {
+                            while let Ok(job) = receiver.recv() {
+                                if background_stop.load(std::sync::atomic::Ordering::Relaxed) {
+                                    break;
+                                }
+                                match perform_io(
+                                    job,
+                                    &background_cfg,
+                                    &background_state,
+                                    &background_stop,
+                                ) {
+                                    IoOutcome::Done(done) => finish(
+                                        done,
+                                        &background_state,
+                                        &background_events,
+                                        &background_senders,
+                                    ),
+                                    IoOutcome::Note(note) => {
+                                        background_events.send(Event::Note(note))
+                                    }
+                                    IoOutcome::None => {}
+                                }
                             }
-                            IoOutcome::Note(note) => search_events.send(Event::Note(note)),
-                            IoOutcome::None => {}
-                        }
-                    }
-                })
-                .expect("spawning search thread");
+                        })
+                        .expect("spawning background IO thread")
+                };
+            let (search_tx, search_rx) = crossbeam_channel::bounded::<Job>(256);
+            let search_thread = spawn_background("starfold-search", search_rx);
+            // Refresh requests are coalesced by State while discovery is running.
+            let (places_tx, places_rx) = crossbeam_channel::bounded(1);
+            let places_thread = spawn_background("starfold-places-io", places_rx);
 
             loop {
                 let job = match jobs.recv_timeout(POLL) {
@@ -924,6 +941,9 @@ pub fn spawn_io(
 
                 match job {
                     Job::Shutdown => break,
+                    job @ (Job::LoadPlaces(_) | Job::RefreshPlaces) => {
+                        places_tx.send(job).expect("places worker stopped");
+                    }
                     job @ Job::Search { .. } => {
                         if let Err(error) = search_tx.try_send(job) {
                             if let Job::Search {
@@ -1010,8 +1030,10 @@ pub fn spawn_io(
                     }
                 }
             }
+            drop(places_tx);
             drop(search_tx);
             drop(preview_tx);
+            let _ = places_thread.join();
             let _ = search_thread.join();
             let _ = preview_thread.join();
         })
