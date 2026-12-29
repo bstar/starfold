@@ -275,6 +275,9 @@ impl Window {
         };
         if resized || input || dirty || self.painted.elapsed() >= interval {
             let scene = self.app.scene(v);
+            // A track change or seek replaces the decoder. Give every
+            // generation the actual pane size before HDR conversion.
+            self.player.fit_video(&scene, v);
             self.movie.layer = movie::layer(&scene);
             let image = self.painter.draw(&scene)?;
             self.display.update(ctx, image);

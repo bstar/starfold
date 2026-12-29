@@ -26,7 +26,7 @@ resolver = "2"
 
 [workspace.dependencies]
 # One release pin for the application and every preview helper.
-starcore = { git = "https://github.com/bstar/starcore", rev = "e21a6711088fce44ab3145bf466f7ef3fad33b81", version = "0.28", default-features = false }
+starcore = { git = "https://github.com/bstar/starcore", rev = "752ed5a0f9eea7f014f7a5f2701ddf49e6d1968d", version = "0.28", default-features = false }
 
 [dependencies]
 eframe = { version = "=0.37.0", optional = true, default-features = false, features = ["default_fonts", "wayland", "x11", "wgpu", "clipboard"] }
