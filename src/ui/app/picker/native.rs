@@ -18,23 +18,38 @@ enum Hit {
     Field,
 }
 
+impl Hit {
+    fn cursor(self) -> Cursor {
+        match self {
+            Self::Field => Cursor::Text,
+            _ => Cursor::Pointer,
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Native {
     viewport: Option<Viewport>,
     hits: Vec<(R, Hit)>,
+    last_folder: Option<(PathBuf, [u32; 2], Instant)>,
 }
 
 impl Native {
     fn target(&mut self, s: &mut Surface, r: R, hit: Hit) {
         self.hits.push((r, hit));
-        s.cursor(
-            r,
-            if matches!(hit, Hit::Field) {
-                Cursor::Text
-            } else {
-                Cursor::Pointer
-            },
-        );
+        s.cursor(r, hit.cursor());
+    }
+
+    fn hit(&self, [x, y]: [u32; 2]) -> Option<Hit> {
+        let v = self.viewport?;
+        if x >= v.width || y >= v.height {
+            return None;
+        }
+        self.hits
+            .iter()
+            .rev()
+            .find(|(rect, _)| rect.contains(x as u16, y as u16))
+            .map(|(_, hit)| *hit)
     }
     fn button(&mut self, s: &mut Surface, d: &Desk, r: R, text: &str, hit: Hit) {
         if matches!(hit, Hit::Submit) {
@@ -51,6 +66,17 @@ impl Native {
 }
 
 impl App {
+    #[cfg(feature = "native-window")]
+    pub(crate) fn picker_cursor(&self, pixel: [u32; 2]) -> Option<Cursor> {
+        self.picker.as_ref()?.native.hit(pixel).map(Hit::cursor)
+    }
+
+    pub(in crate::ui::app) fn cancel_picker_click(&mut self) {
+        if let Some(picker) = &mut self.picker {
+            picker.native.last_folder = None;
+        }
+    }
+
     pub(in crate::ui::app) fn picker_pointer(
         &mut self,
         action: &str,
@@ -68,27 +94,24 @@ impl App {
                 (2 * u32::from(cell[1]) + 1) * v.height / (2 * u32::from(v.rows)),
             ]
         });
+        if matches!(action, "move" | "up") {
+            return;
+        }
+        let previous = picker.native.last_folder.take();
         if x >= v.width || y >= v.height {
             return;
         }
         if matches!(action, "scroll_up" | "scroll_down") {
-            self.core.send(Command::CursorBy(if action == "scroll_up" {
-                -3
-            } else {
-                3
-            }));
+            let delta = if action == "scroll_up" { -3 } else { 3 };
+            picker.first = picker.first.saturating_add_signed(delta);
+            self.core.send(Command::CursorBy(delta as i32));
             self.repaint = true;
             return;
         }
         if action != "down" || button != 0 {
             return;
         }
-        let Some(&(_, target)) = picker
-            .native
-            .hits
-            .iter()
-            .find(|(r, _)| r.contains(x as u16, y as u16))
-        else {
+        let Some(target) = picker.native.hit([x, y]) else {
             return;
         };
         self.repaint = true;
@@ -114,17 +137,32 @@ impl App {
                 }
             }
             Hit::Row(index) => {
+                let Some(path) = self.view.rows.path(index) else {
+                    return;
+                };
                 self.core.send(Command::CursorTo(index));
-                if picker.multiple
-                    && self
-                        .core
-                        .state()
-                        .cursor_entry()
-                        .is_some_and(|e| e.kind == EntryKind::File)
-                {
+                let state = self.core.state();
+                let Some(entry) = state.cursor_entry().filter(|e| e.path == path) else {
+                    return;
+                };
+                let folder =
+                    entry.kind == EntryKind::Dir || entry.link_kind == Some(EntryKind::Dir);
+                let mark = picker.multiple && entry.kind == EntryKind::File;
+                drop(state);
+                if folder {
+                    let now = Instant::now();
+                    if previous.is_some_and(|(last, [px, py], at)| {
+                        last == path
+                            && now.duration_since(at) < starcore::mouse::DOUBLE_CLICK
+                            && px.abs_diff(x) <= 5
+                            && py.abs_diff(y) <= 5
+                    }) {
+                        self.picker_enter();
+                    } else {
+                        picker.native.last_folder = Some((path.to_owned(), [x, y], now));
+                    }
+                } else if mark {
                     self.core.send(Command::ToggleMark);
-                } else {
-                    self.picker_enter();
                 }
             }
         }
@@ -175,10 +213,12 @@ impl App {
             let list = R::new(18, 94, w - 36, h - 182);
             d.sink(&mut s, list, d.list);
             let rows = self.view.rows.window();
-            picker.first = self
-                .view
-                .cursor
-                .saturating_sub(count / 2)
+            // A press must not move its row out from under the second click.
+            let cursor = self.view.cursor;
+            picker.first = picker
+                .first
+                .min(cursor)
+                .max(cursor.saturating_sub(count.saturating_sub(1)))
                 .min(self.view.rows.len().saturating_sub(count));
             picker.first.hash(&mut targets);
             for (i, row) in rows
@@ -291,11 +331,11 @@ impl App {
                     &mut s,
                     R::new(20, h - 80, w - 40, 32),
                     if picker.directory {
-                        "Select the current folder"
+                        "Double-click to enter · Select returns the current folder"
                     } else if picker.multiple {
-                        "Click files to mark them"
+                        "Click files to mark · Double-click folders to enter"
                     } else {
-                        "Select a file"
+                        "Select a file · Double-click folders to enter"
                     },
                     d.dim,
                     13,

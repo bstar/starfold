@@ -284,6 +284,21 @@ impl Window {
             self.viewport = Some(v);
             self.painted = Instant::now();
         }
+        // The picker is painted as a texture, so egui cannot infer its
+        // interactive regions. Use the same pixel mapping as button events.
+        if let Some(pos) = ui
+            .input(|i| i.pointer.hover_pos())
+            .filter(|p| area.contains(*p))
+        {
+            if let Some(cursor) = self.app.picker_cursor(events::pixel(pos, area, v)) {
+                use starcore::native_surface::Cursor;
+                ctx.set_cursor_icon(match cursor {
+                    Cursor::Pointer => egui::CursorIcon::PointingHand,
+                    Cursor::Text => egui::CursorIcon::Text,
+                    _ => egui::CursorIcon::Default,
+                });
+            }
+        }
         let decoded = self.player.tick(&self.tx);
         if let Some(texture) = self.display.id() {
             ui.painter().image(

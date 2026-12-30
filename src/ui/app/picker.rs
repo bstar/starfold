@@ -217,6 +217,59 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "native-window")]
+    #[test]
+    fn folder_click_keeps_the_row_still_and_only_a_double_click_enters() {
+        use starcore::native_surface::Cursor;
+        use starcore::terminal_graphics::{
+            protocol::{Input, Viewport},
+            session::Controller,
+        };
+        let (mut app, fake) = fixture(None);
+        app.picker.as_mut().unwrap().directory = true;
+        app.enable_graphical();
+        let view = Viewport {
+            width: 640,
+            height: 274,
+            columns: 64,
+            rows: 14,
+            ..Viewport::default()
+        };
+        Controller::scene(&mut app, view);
+        assert_eq!(app.picker_cursor([30, 110]), Some(Cursor::Pointer));
+        assert_eq!(app.picker_cursor([590, 25]), Some(Cursor::Pointer));
+        assert_eq!(app.picker_cursor([3, 60]), None);
+        let row = app.view.rows.position("projects").unwrap();
+        let pixel = [80, 110 + 30 * row as u32];
+        let click = |app: &mut App| {
+            app.picker_pointer("down", 0, [0, 0], Some(pixel));
+            app.picker_pointer("up", 0, [0, 0], Some(pixel));
+        };
+        click(&mut app);
+        Controller::scene(&mut app, view);
+        assert_eq!(
+            app.view.cursor_path.as_deref(),
+            Some(fake.home().join("projects").as_path())
+        );
+        assert_eq!(app.picker.as_ref().unwrap().first, 0);
+        assert_eq!(app.view.active_dir, fake.home());
+        Controller::input(&mut app, Input::CancelPointer);
+        click(&mut app);
+        Controller::scene(&mut app, view);
+        assert_eq!(app.view.active_dir, fake.home());
+        click(&mut app);
+        fake.pump();
+        app.tick();
+        Controller::scene(&mut app, view);
+        assert_eq!(app.view.active_dir, fake.home().join("projects"));
+        assert!(!app.quit && !fake.home().join("selection").exists());
+        app.confirm_picker();
+        assert_eq!(
+            std::fs::read_to_string(fake.home().join("selection")).unwrap(),
+            format!("{}/projects\n", fake.home().display())
+        );
+    }
+
     #[cfg(feature = "terminal-graphics")]
     #[test]
     fn native_selector_resizes_without_cell_content() {

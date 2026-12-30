@@ -41,10 +41,12 @@ compatibility with existing packagers.
 The Playtronics file chooser passes the destination through `PT_PICKER_OUTPUT`.
 Save requests set `PT_SAVE_NAME`. Folder and multiple-file requests use
 `PT_PICK_DIRECTORY` and `PT_PICK_MULTIPLE`. The chooser renders its own native
-controls and never restores a workspace, Preview or Commander. Browse folders
-with the mouse or arrow keys, edit the filename, and click Save or press
-Ctrl+Enter. Existing files require a different name. Cancel or Escape closes
-the window without returning a path.
+controls and never restores a workspace, Preview or Commander. Click a row
+once to highlight it. Double-click a folder to enter it, or press Enter or
+Right. The folder picker returns the current directory
+when you click Select or press Ctrl+Enter. For saves, edit the filename and
+click Save or press Ctrl+Enter. Existing files require a different name.
+Cancel or Escape closes the window without returning a path.
 
 ## Historical terminal implementation
 

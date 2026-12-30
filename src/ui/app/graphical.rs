@@ -3149,6 +3149,9 @@ impl Controller for App {
     }
     fn input(&mut self, input: Input) {
         if self.picker.is_some() {
+            if !matches!(input, Input::Pointer { .. }) {
+                self.cancel_picker_click();
+            }
             match input {
                 Input::Key { code, modifiers } => {
                     if let Some(code) = key_code(&code) {
