@@ -847,7 +847,7 @@ impl App {
                 theme: &self.theme,
                 focused: self.layout.focus() == ModuleId::Preview,
                 title: "Preview",
-                detail: Some("S T A R / A M P · embed"),
+                detail: Some("star/AMP · embed"),
                 heading: true,
                 badge: None,
                 footer: None,
@@ -6146,7 +6146,7 @@ mod tests {
         let mut buf = Buffer::empty(area);
         app.draw(area, &mut buf);
         let text = dump(&buf, area);
-        assert!(text.contains("S T A R / F O L D"), "{text}");
+        assert!(text.contains("star/FOLD"), "{text}");
         assert!(text.contains("projects/"), "{text}");
         assert!(text.contains("? help"), "{text}");
     }

@@ -578,11 +578,11 @@ fn embedded_player_uses_canonical_heading_in_both_views() {
                     .map(|x| buffer[(x, panel.y)].symbol())
                     .collect();
                 assert!(
-                    heading.contains("Preview — S T A R / A M P · embed"),
+                    heading.contains("Preview — star/AMP · embed"),
                     "{heading}"
                 );
                 let first_letter = (panel.x..panel.right())
-                    .find(|&x| buffer[(x, panel.y)].symbol() == "S")
+                    .find(|&x| buffer[(x, panel.y)].symbol() == "s")
                     .unwrap();
                 let cell = &buffer[(first_letter, panel.y)];
                 assert!(cell.modifier.contains(Modifier::BOLD));

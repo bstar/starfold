@@ -164,11 +164,11 @@ fn commander_frames() {
     app.key(code(KeyCode::Enter));
     settle(&mut app, &fk);
     let left = render(&mut app, 100, 30);
-    assert!(left.lines().next().unwrap().contains("S T A R / F O L D"));
+    assert!(left.lines().next().unwrap().contains("star/FOLD"));
     assert!(left.lines().next().unwrap().contains("› LEFT"));
     insta::assert_snapshot!("commander-left-100x30", left);
     let floor = render(&mut app, 60, 21);
-    assert!(floor.lines().next().unwrap().contains("S T A R / F O L D"));
+    assert!(floor.lines().next().unwrap().contains("star/FOLD"));
     assert!(floor.lines().next().unwrap().contains("› LEFT"));
     assert_eq!(floor.lines().count(), 21);
     insta::assert_snapshot!("commander-floor-60x21", floor);
@@ -178,7 +178,7 @@ fn commander_frames() {
     app.key(code(KeyCode::Enter));
     settle(&mut app, &fk);
     let right = render(&mut app, 100, 30);
-    assert!(right.lines().next().unwrap().contains("S T A R / F O L D"));
+    assert!(right.lines().next().unwrap().contains("star/FOLD"));
     assert!(right.lines().next().unwrap().contains("LEFT"));
     insta::assert_snapshot!("commander-right-100x30", right);
     let right_floor = render(&mut app, 60, 21);
@@ -186,7 +186,7 @@ fn commander_frames() {
         .lines()
         .next()
         .unwrap()
-        .contains("S T A R / F O L D"));
+        .contains("star/FOLD"));
     assert!(right_floor.lines().next().unwrap().contains("LEFT"));
     assert_eq!(right_floor.lines().count(), 21);
     app.key(alt('2'));
@@ -195,14 +195,14 @@ fn commander_frames() {
         .lines()
         .next()
         .unwrap()
-        .contains("S T A R / F O L D"));
+        .contains("star/FOLD"));
     insta::assert_snapshot!("commander-preview-focused-100x30", preview_focused);
     let preview_floor = render(&mut app, 60, 21);
     assert!(preview_floor
         .lines()
         .next()
         .unwrap()
-        .contains("S T A R / F O L D"));
+        .contains("star/FOLD"));
     assert_eq!(preview_floor.lines().count(), 21);
     app.key(alt('1'));
     app.key(code(KeyCode::Tab));

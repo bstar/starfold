@@ -1,9 +1,8 @@
 ---
 source: src/ui/frames.rs
-assertion_line: 650
 expression: text
 ---
-╔═ S T A R / F O L D ══════════════════════════════════════════════════════════════════════ stack ═╗
+╔═ star/FOLD ══════════════════════════════════════════════════════════════════════════════ stack ═╗
 ║                                         ‹  hidden  sort  filter  Bookmark  places  view  actions ║
 ║▸ ~                                                                                        6 items║
 ║─ pictures/ ── 1 files · 0 dirs · 482 B ──────────────────────────────────────────────────────────║

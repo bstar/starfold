@@ -337,7 +337,7 @@ pub fn workspace(rect: Rect, cell: (u16, u16), p: &Colors, view: Workspace<'_>) 
     mono(
         &mut s,
         R::new(8, 0, title_width, title_height),
-        "S T A R / F O L D",
+        "star/FOLD",
         p.muted.ensure_contrast(p.title, 4.5),
         font,
         false,

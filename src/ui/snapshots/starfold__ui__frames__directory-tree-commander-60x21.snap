@@ -2,7 +2,7 @@
 source: src/ui/frames.rs
 expression: "render(&mut app, 60, 21)"
 ---
-╔═ S T A R / F O L D › LEFT ╗ ╔═ RIGHT ════════ commander ═╗
+╔═ star/FOLD › LEFT ════════╗ ╔═ RIGHT ════════ commander ═╗
 ║     places  view  actions ║ ║      places  view  actions ║
 ║─ ~ ───────────────────────║ ║─ ~ ────────────────────────║
 ║    ▸ empty/               ║ ║    ▸ empty/                ║

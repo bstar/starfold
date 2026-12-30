@@ -1957,9 +1957,7 @@ impl App {
                     active: view.focused,
                 });
                 if native && self.graphical.as_ref().unwrap().padded_chrome {
-                    // Proportional fonts give spaces a narrower advance than
-                    // letters; keep the separator visibly separated as in TUI.
-                    let brand = panels::HEADING.replace(" / ", "  /  ");
+                    let brand = panels::HEADING.to_owned();
                     let title = if self.commander && regions.tabs.is_some_and(|r| r.height >= 5) {
                         if pane == 0 {
                             "COMMANDER · LEFT".into()
